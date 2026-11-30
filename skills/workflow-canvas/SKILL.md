@@ -59,7 +59,7 @@ Output sockets determine link type; every non-entry node has a single universal 
 3. Keep the graph valid before running: fill a non-empty `role` on every chained Lead, wire every subagent to a downstream node or final Lead (no dangling dead-ends), avoid forward cycles, and fix any `warnings` or broken-loop errors reported by `canvas_generate` / `canvas_patch` / `canvas_inspect` rather than expecting skipped nodes to run.
 4. Subagent capability (`preset: standard | minimal`) narrows the toolset within the main chat's permission ceiling; it cannot elevate past the parent session's sandbox/approval mode.
 5. Subagent nodes run in a dynamic concurrency pool (default 4, configurable 1–8 via `maxParallel`): as soon as any node finishes, newly unblocked downstream subagents start immediately without waiting for slower siblings.
-6. Intermediate downstream Lead nodes pause the run (`status: "need-lead"`). Complete that Lead step yourself, then call `canvas_workflow` again with `leadResult` to resume downstream nodes — do not spawn an agent for it. If the user asks to cancel/abort instead, call `canvas_workflow({ cancel: true })`.
+6. Intermediate downstream Lead nodes pause the run (`status: "need-lead"`). Complete that Lead step yourself, then call `canvas_workflow` again with `leadResult` to resume downstream nodes — do not spawn an agent for it. While paused at a Lead step, editing downstream nodes/edges (via sidebar or `canvas_patch`) preserves completed upstream outputs and applies immediately on resume; editing completed upstream nodes, the entry `task`, preset, or deleting the waiting Lead cleanly resets to `idle`. If the user asks to cancel/abort instead, call `canvas_workflow({ cancel: true })`.
 7. A **terminal** Lead node (zero remaining downstream nodes) finishes directly with `status: "done"` and `finalLead`: complete the review/summary and reply directly to the user — no extra `canvas_workflow` callback is needed.
 8. When a `session-ref` link points into that Lead node the result lists `sessions: [{ label, childId }]`; you may message those agents directly to follow up.
 9. Only assign image/visual inspection roles to models that declare image input support.
@@ -75,7 +75,7 @@ If a subagent finishes with no prose and no structured JSON (`[completed]` / `[n
 
 | Situation | Action |
 |---|---|
-| Run paused at intermediate Lead (`status: "need-lead"`) | Complete the Lead step, then call `canvas_workflow({ leadResult: "..." })` (or `{ cancel: true }` if user aborts) |
+| Run paused at intermediate Lead (`status: "need-lead"`) | Complete the Lead step, then call `canvas_workflow({ leadResult: "..." })` (you can `canvas_patch` downstream nodes/edges first without losing completed upstream outputs; or pass `{ cancel: true }` if user aborts) |
 | Some nodes failed / returned empty / halted on permission | Fix root cause (e.g. ask user to relax permission), then call `canvas_workflow({ retryFailed: true })` to reuse succeeded nodes |
 | Only one branch or stage needs a redo | Call `canvas_workflow({ fromNodes: ["nodeIdOrLabel"] })` to re-run from there downstream |
 | User wants a clean restart from Wave 1 | Call `canvas_workflow({ reset: true })` (add `clearMemory: true` if saved sessions should also be forgotten) |

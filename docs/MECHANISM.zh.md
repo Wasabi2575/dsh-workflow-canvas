@@ -10,7 +10,7 @@
 
 插件由两部分组成：
 - **客户端（`client.js`）**：挂载在 DSH 右侧边栏的 `Workflow` 标签页（`keepMounted: true` 且按 `sessionId` 设 `key` 隔离，收起侧边栏时保留画布状态），负责图形编辑、跨会话实时预设同步、全局布局偏好、`rAF` 流畅渲染、可见性自适应轮询与实时状态渲染。
-- **Host 侧（`index.js` + `lib/graph.js` + `lib/telemetry.js`）**：注册技能 `workflow-canvas`、精简会话级强上下文注入 `systemPrompt.context`、两条命令（`/canvas-sync` 与 `/canvas-stop`），以及 4 个工具（`canvas_inspect`、`canvas_generate`、`canvas_patch`、`canvas_workflow`），负责真实调度子代理、上游超长输出头尾智能裁剪、只读节点瞬态错误自动退避重试、统一中止、LRU 内存/磁盘清理与原子持久化。
+- **Host 侧（`index.js` + `lib/graph.js` + `lib/presets.js` + `lib/telemetry.js`）**：注册技能 `workflow-canvas`、精简会话级强上下文注入 `systemPrompt.context`、两条命令（`/canvas-sync` 与 `/canvas-stop`），以及 5 个工具（`canvas_inspect`、`canvas_preset`、`canvas_generate`、`canvas_patch`、`canvas_workflow`），负责真实调度子代理、上游超长输出头尾智能裁剪、只读节点瞬态错误自动退避重试、统一中止、LRU 内存/磁盘清理与原子持久化。
 
 ```mermaid
 flowchart LR
@@ -24,7 +24,7 @@ flowchart LR
     subgraph Host["Host 插件 (index.js)"]
         Sync["/canvas-sync & /canvas-stop"]
         Store["原子持久化\n.workflow-canvas-state.json"]
-        Tools["canvas_inspect / generate / patch"]
+        Tools["canvas_inspect / preset / generate / patch"]
         Exec["canvas_workflow\nDAG 波次执行器"]
         Sub["ctx.subagents\n真实子代理会话"]
     end
@@ -42,8 +42,8 @@ flowchart LR
 
 ### 双向同步与防覆盖机制
 1. **画布 → Host（`pushPlan` → `/canvas-sync`）**：
-   - 用户点击 **● 已启用**、手动点击 `↥ 同步`，或在已启用且有未同步改动（`dirty`）且当前未处于运行/等待 Lead 拍板状态时发送新消息触发轮次切换，客户端会把当前有效执行计划编码后通过 `/canvas-sync` 推送给 Host；
-   - Host 存入 LRU 封顶的 `canvasBySession`，并通过唯一临时文件 `writeFileAtomic` **原子落盘**到 `<DSH_PROFILE_DIR>/.workflow-canvas-state.json`（若推送的计划与当前一致且正暂停在 Lead 步骤，则保留暂停进度）。
+   - 用户点击 **● 已启用**、手动点击 `↥ 同步`，或在已启用且有未同步改动（`dirty`）且当前未处于运行态（`running`）时发送新消息触发轮次切换，客户端会把当前有效执行计划编码后通过 `/canvas-sync` 推送给 Host；
+   - Host 存入 LRU 封顶的 `canvasBySession`，并通过唯一临时文件 `writeFileAtomic` **原子落盘**到 `<DSH_PROFILE_DIR>/.workflow-canvas-state.json`；若当前正暂停在中间 Lead 步骤，`/canvas-sync` 与 `canvas_patch` 均通过 `reconcilePausedLeadState` 校验并热合并：仅修改/增删下游节点与连线、Lead 描述或注释时**完整保留已完成上游结果与 `waitingLead`** 并刷新 `.run.json`，而改到已完成上游节点、总任务、预设或删除待拍板 Lead 时自动清空回 `idle`。
 2. **Host → 画布（原子桥接文件 + 可见性感知 `stat` 轮询）**：
    - 当对话调用 `canvas_generate` 或 `canvas_patch` 时，Host 更新 `canvasBySession` 并通过 `writeFileAtomic` 原子写入 `<workspace>/.dsh/canvas/<safeSessionId>.json`（单调递增时间戳 `at`）；
    - 客户端面板先通过 `remote.workspaceFiles.stat` 比对不透明 `version` 指纹（未变更或不存在时 0 次 `read` 与 `JSON.parse`），且在右侧边栏折叠、切 Tab 或切会话时依据 `[data-dockkit-content]` 的 `aria-hidden`/`inert` 完全暂停轮询、展开第 0 帧通过 `MutationObserver` 立即唤醒，启用/运行态 1.5s、空闲禁用态 4s；
@@ -129,7 +129,7 @@ sequenceDiagram
 ## 6. 会话级强上下文、Skill 与工具引导机制
 
 为了让模型在开启画布后稳定、准确地遵循编排而又不污染其它会话或子代理，插件采用四层协同引导：
-1. **会话级 `systemPrompt.context` 强注入**：仅对画布处于「`● 已启用`」的当前主会话（按 `sessionId` 严格匹配，绝不泄漏到子代理）每轮自动注入画布摘要（节点概览、受控回环条数、全局参考数、记忆/权限/断点续跑提示；若暂停在中间 Lead 则注入待拍板说明、`leadResult` / `cancel: true` / `reset: true` 与回环打回理由）。
+1. **会话级 `systemPrompt.context` 强注入**：仅对画布处于「`● 已启用`」的当前主会话（按 `sessionId` 严格匹配，绝不泄漏到子代理）每轮自动注入画布摘要（节点概览、受控回环条数、全局参考数、记忆/权限/断点续跑提示；若暂停在中间 Lead 则注入待拍板说明、`leadResult` / `cancel: true` / `reset: true`、下游热改 `canvas_patch` 提示与回环打回理由）。
 2. **Skill 目录注册**：`index.js` 通过 `ctx.skills.registerProvider` 注册内置技能 `workflow-canvas`，摘要中包含中英触发词（`画布 / 工作流 / 预设 / 条件分支 / 回环 / 注释`）与全部 5 个 `canvas_*` 工具名；正文读取自 [skills/workflow-canvas/SKILL.md](../skills/workflow-canvas/SKILL.md)。
 3. **工具说明互指**：`canvas_inspect`、`canvas_preset`、`canvas_generate`、`canvas_patch`、`canvas_workflow` 的工具描述协同引导模型按需加载 `workflow-canvas` 技能，而工具定义始终在上下文中。
 4. **项目级锁定（可选）**：在项目 `AGENTS.md` 中加一行显式指令，可在任意对话中实现最高触发稳定性。

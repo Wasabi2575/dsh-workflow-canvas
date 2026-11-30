@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, utimesSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply, orderNodes, upstreamOf, downstreamLabels, parsePayload, clipUpstreamOutput, briefFor, normalizeMaxIterations, extractJsonObjects, parseStrictJsonObject, parseStrictConditionJson, parseConditionDecision, clipSafeSlice, withoutEntry, analyzeCanvasWarnings, normalizeCanvas, applyPatch, inspectPlan, syncPresetsCatalog, handleCanvasPreset, sessionIdFromContext, buildActiveCanvasContext, isPermissionFailure, isTransientFailure, safeSessionFileBase, writeFileAtomic, pruneMapLRU, touchMapLRU, cleanupStaleCanvasFiles, buildRunSummarySnapshot, abortSessionRun, loopMemberIds, validateLoopEdges, executePlan } from '../index.js';
+import { apply, orderNodes, upstreamOf, downstreamLabels, parsePayload, clipUpstreamOutput, briefFor, normalizeMaxIterations, extractJsonObjects, parseStrictJsonObject, parseStrictConditionJson, parseConditionDecision, clipSafeSlice, withoutEntry, analyzeCanvasWarnings, normalizeCanvas, applyPatch, reconcilePausedLeadState, inspectPlan, syncPresetsCatalog, handleCanvasPreset, sessionIdFromContext, buildActiveCanvasContext, isPermissionFailure, isTransientFailure, safeSessionFileBase, writeFileAtomic, pruneMapLRU, touchMapLRU, cleanupStaleCanvasFiles, buildRunSummarySnapshot, abortSessionRun, loopMemberIds, validateLoopEdges, executePlan } from '../index.js';
 
 test('systemPrompt.context injects active canvas per session and stays silent for disabled/other sessions', async () => {
   let syncHandler = null;
@@ -1100,6 +1100,476 @@ test('AI comment round-trip (#15 V2): /canvas-sync, canvas_inspect, canvas_gener
     // 8) Removing node 'b' prunes 'b' out of untouched comment's nodeIds in canvas_inspect
     patchTool.execute({ removeNodes: ['b'] }, { agent: { id: sid } });
     assert.deepEqual(inspectPlan(sid).comments.find((c) => c.id === 'cm-gen').nodeIds, ['lead', 'a']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('paused-Lead hot-edit: downstream /canvas-sync & canvas_patch preserve completed upstream and apply new downstream on resume, while invalidating unsafe edits', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-canvas-hotedit-'));
+  try {
+    const commands = new Map();
+    const tools = new Map();
+    const spawned = [];
+    const fakeCtx = {
+      inject(_names, fn) {
+        const scope = {
+          effect: (cb) => cb(),
+          commands: { register: (c) => { commands.set(c.name, c); return () => {}; } },
+          tools: { register: (t) => { tools.set(t.name, t); return () => {}; } },
+          sessions: { get: () => ({ header: { cwd: dir } }) },
+          subagents: {
+            startActivation(spec) {
+              const id = spec.label.split('#')[1] || spec.label;
+              const promptText = Array.isArray(spec.prompt) ? spec.prompt.map((p) => p.text || '').join('') : String(spec.prompt || '');
+              spawned.push({ id, model: (spec.agentOptions && spec.agentOptions.model) || '', prompt: promptText });
+              const isCond = id === 'c1';
+              const text = isCond
+                ? JSON.stringify({ pass: true, reason: 'looks good' })
+                : (id + '-output');
+              return Promise.resolve({
+                childId: 'kid-' + id + '-' + spawned.length,
+                result: Promise.resolve({
+                  output: [{ type: 'text', text }],
+                  ...(isCond ? { structured: { pass: true, reason: 'looks good' } } : null),
+                  stopReason: 'completed',
+                }),
+                dispose: () => Promise.resolve(),
+              });
+            },
+          },
+        };
+        fn(scope);
+      },
+    };
+    apply(fakeCtx);
+
+    const syncCmd = commands.get('canvas-sync');
+    const patchTool = tools.get('canvas_patch');
+    const wfTool = tools.get('canvas_workflow');
+
+    // --- Case 1: /canvas-sync downstream edit + add new downstream node while paused at Lead ---
+    const sid1 = 's-hot-sync-' + Date.now();
+    const plan1 = {
+      task: '实现限流模块',
+      nodes: [
+        { id: 'a', kind: 'agent', label: '调研', role: '摸清代码库' },
+        { id: 'l1', kind: 'lead', label: '拍板', role: '确认方案' },
+        { id: 'b', kind: 'agent', label: '实现', role: '写初版代码', model: 'deepseek-chat' },
+      ],
+      edges: [
+        { from: 'lead', to: 'a', type: 'prompt' },
+        { from: 'a', to: 'l1', type: 'prompt' },
+        { from: 'l1', to: 'b', type: 'prompt' },
+      ],
+    };
+    syncCmd.handler({ agent: { id: sid1 }, rawInput: encodeURIComponent(JSON.stringify({ enabled: true, presetName: 'P1', plan: plan1 })) });
+    const paused1 = await wfTool.execute({}, { agent: { id: sid1 }, signal: new AbortController().signal });
+    assert.equal(paused1.status, 'need-lead');
+    assert.deepEqual(spawned.map((s) => s.id), ['a']);
+
+    // Edit downstream node b (new role + model) and add new downstream node c (b -> c) + edit l1 label
+    const plan1Hot = {
+      task: '实现限流模块',
+      nodes: [
+        { id: 'a', kind: 'agent', label: '调研（已改名）', role: '摸清代码库' },
+        { id: 'l1', kind: 'lead', label: '拍板 v2', role: '确认并补充安全要求' },
+        { id: 'b', kind: 'agent', label: '实现', role: '写带单测的生产代码', model: 'deepseek-reasoner' },
+        { id: 'c', kind: 'agent', label: '安全审查', role: '检查边界漏洞' },
+      ],
+      edges: [
+        { from: 'lead', to: 'a', type: 'prompt' },
+        { from: 'a', to: 'l1', type: 'prompt' },
+        { from: 'l1', to: 'b', type: 'prompt' },
+        { from: 'b', to: 'c', type: 'prompt' },
+      ],
+    };
+    const syncRes = syncCmd.handler({ agent: { id: sid1 }, rawInput: encodeURIComponent(JSON.stringify({ enabled: true, presetName: 'P1', plan: plan1Hot })) });
+    assert.equal(syncRes.kind, 'success');
+    assert.ok(syncRes.text.includes('paused lead preserved'));
+    assert.equal(inspectPlan(sid1).paused, true, 'downstream /canvas-sync preserves paused Lead state');
+    const runFile1 = JSON.parse(readFileSync(join(dir, '.dsh', 'canvas', safeSessionFileBase(sid1) + '.run.json'), 'utf8'));
+    assert.equal(runFile1.status, 'need-lead');
+    assert.equal(runFile1.waitingLead.label, '拍板 v2', '.run.json refreshes updated waitingLead label');
+
+    // Resume with leadResult -> a must NOT re-run; b runs with new role/model; new node c runs!
+    const done1 = await wfTool.execute({ leadResult: '按方案 A 推进' }, { agent: { id: sid1 }, signal: new AbortController().signal });
+    assert.equal(done1.status, 'done');
+    assert.deepEqual(spawned.map((s) => s.id), ['a', 'b', 'c'], 'upstream a is reused while edited b and new c execute');
+    const bCall = spawned.find((s) => s.id === 'b');
+    assert.equal(bCall.model, 'deepseek-reasoner');
+    assert.ok(bCall.prompt.includes('写带单测的生产代码'));
+    assert.equal(done1.results.a, 'a-output');
+    assert.equal(done1.results.c, 'c-output');
+
+    // --- Case 2: canvas_patch downstream edit during Lead pause ---
+    spawned.length = 0;
+    const sid2 = 's-hot-patch-' + Date.now();
+    syncCmd.handler({ agent: { id: sid2 }, rawInput: encodeURIComponent(JSON.stringify({ enabled: true, plan: plan1 })) });
+    const paused2 = await wfTool.execute({}, { agent: { id: sid2 }, signal: new AbortController().signal });
+    assert.equal(paused2.status, 'need-lead');
+
+    const patchRes = patchTool.execute({
+      nodes: [
+        { id: 'b', role: '用新策略实现', model: 'pro-model' },
+        { id: 'd', kind: 'agent', label: '验收报告', role: '汇总改动' },
+      ],
+      edges: [{ from: 'b', to: 'd', type: 'prompt' }],
+    }, { agent: { id: sid2 } });
+    assert.equal(patchRes.preservedPausedLead, true, 'canvas_patch marks paused Lead preserved');
+    assert.ok(patchTool.output.render({}, patchRes)[0].text.includes('保留 Lead 暂停进度'));
+    assert.equal(inspectPlan(sid2).paused, true);
+
+    const done2 = await wfTool.execute({ leadResult: '通过' }, { agent: { id: sid2 }, signal: new AbortController().signal });
+    assert.equal(done2.status, 'done');
+    assert.deepEqual(spawned.map((s) => s.id), ['a', 'b', 'd']);
+    assert.equal(spawned.find((s) => s.id === 'b').model, 'pro-model');
+
+    // --- Case 3: Safety invalidations (must clear paused state!) ---
+    const pauseFresh = async (tag) => {
+      const s = 's-hot-inv-' + tag + '-' + Date.now();
+      syncCmd.handler({ agent: { id: s }, rawInput: encodeURIComponent(JSON.stringify({ enabled: true, presetName: 'P1', plan: plan1 })) });
+      const p = await wfTool.execute({}, { agent: { id: s }, signal: new AbortController().signal });
+      assert.equal(p.status, 'need-lead');
+      return s;
+    };
+
+    // 3a) Editing completed upstream node 'a' role invalidates paused Lead
+    const sid3a = await pauseFresh('up-role');
+    patchTool.execute({ nodes: [{ id: 'a', role: '完全重做调研' }] }, { agent: { id: sid3a } });
+    assert.equal(inspectPlan(sid3a).paused, false, 'modifying completed upstream role resets paused run');
+
+    // 3b) Changing entry task invalidates paused Lead
+    const sid3b = await pauseFresh('task');
+    patchTool.execute({ task: '换一个全新需求' }, { agent: { id: sid3b } });
+    assert.equal(inspectPlan(sid3b).paused, false, 'changing entry task resets paused run');
+
+    // 3c) Deleting waiting Lead invalidates paused Lead
+    const sid3c = await pauseFresh('del-lead');
+    patchTool.execute({ removeNodes: ['l1'], edges: [{ from: 'a', to: 'b', type: 'prompt' }] }, { agent: { id: sid3c } });
+    assert.equal(inspectPlan(sid3c).paused, false, 'deleting waiting Lead resets paused run');
+
+    // 3d) Adding new unexecuted upstream dependency directly into waiting Lead invalidates paused Lead
+    const sid3d = await pauseFresh('new-up');
+    patchTool.execute({
+      nodes: [{ id: 'x', kind: 'agent', label: '新前置', role: '补查' }],
+      edges: [{ from: 'lead', to: 'x', type: 'prompt' }, { from: 'x', to: 'l1', type: 'prompt' }],
+    }, { agent: { id: sid3d } });
+    assert.equal(inspectPlan(sid3d).paused, false, 'adding unexecuted dependency into waiting Lead resets paused run');
+
+    // 3e) Switching presetName invalidates paused Lead
+    const sid3e = await pauseFresh('preset');
+    syncCmd.handler({ agent: { id: sid3e }, rawInput: encodeURIComponent(JSON.stringify({ enabled: true, presetName: 'P2', plan: plan1 })) });
+    assert.equal(inspectPlan(sid3e).paused, false, 'switching presetName resets paused run');
+
+    // --- Case 4: Upstream condition branch + hot-edit keeps unchosen branch pruned ---
+    spawned.length = 0;
+    const sid4 = 's-hot-cond-' + Date.now();
+    const condPlan = {
+      task: '条件分支热改',
+      nodes: [
+        { id: 'c1', kind: 'condition', label: '检查', role: '判断是否通过' },
+        { id: 'l1', kind: 'lead', label: '通过拍板', role: '审核' },
+        { id: 'ok1', kind: 'agent', label: '继续', role: '执行' },
+        { id: 'no1', kind: 'agent', label: '失败处理', role: '兜底' },
+      ],
+      edges: [
+        { from: 'lead', to: 'c1', type: 'prompt' },
+        { from: 'c1', to: 'l1', type: 'prompt', branch: 'true' },
+        { from: 'l1', to: 'ok1', type: 'prompt' },
+        { from: 'c1', to: 'no1', type: 'prompt', branch: 'false' },
+      ],
+    };
+    syncCmd.handler({ agent: { id: sid4 }, rawInput: encodeURIComponent(JSON.stringify({ enabled: true, plan: condPlan })) });
+    const paused4 = await wfTool.execute({}, { agent: { id: sid4 }, signal: new AbortController().signal });
+    assert.equal(paused4.status, 'need-lead');
+    assert.deepEqual(spawned.map((s) => s.id), ['c1']);
+
+    // Patch: add ok2 after ok1 AND add no2 on already-rejected false branch
+    const patch4 = patchTool.execute({
+      nodes: [
+        { id: 'ok2', kind: 'agent', label: '收尾', role: '最终检查' },
+        { id: 'no2', kind: 'agent', label: '未选中分支新节点', role: '不应执行' },
+      ],
+      edges: [
+        { from: 'ok1', to: 'ok2', type: 'prompt' },
+        { from: 'c1', to: 'no2', type: 'prompt', branch: 'false' },
+      ],
+    }, { agent: { id: sid4 } });
+    assert.equal(patch4.preservedPausedLead, true);
+
+    const done4 = await wfTool.execute({ leadResult: '放行' }, { agent: { id: sid4 }, signal: new AbortController().signal });
+    assert.equal(done4.status, 'done');
+    assert.deepEqual(spawned.map((s) => s.id), ['c1', 'ok1', 'ok2'], 'c1 reused, new ok2 ran, and newly added node on unchosen false branch stayed pruned');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pre-release audit regressions: diamond-into-Lead, stale leadResult guard, parallel Lead priority, failed condition edge block, Cordis strict scope, refs/structured/loop edge cases', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-canvas-audit-reg-'));
+  try {
+    const commands = new Map();
+    const tools = new Map();
+    const spawned = [];
+    let failCond = false;
+
+    // Strict Cordis-like ctx: root `.get('sessions')` works, while `['commands']` child scope throws on direct `.sessions` access!
+    const sessionsSvc = { get: () => ({ header: { cwd: dir } }) };
+    const subagentsSvc = {
+      startActivation(spec) {
+        const id = spec.label.split('#')[1] || spec.label;
+        const promptText = Array.isArray(spec.prompt) ? spec.prompt.map((p) => p.text || '').join('') : String(spec.prompt || '');
+        spawned.push({ id, prompt: promptText });
+        if (id === 'c1') {
+          if (failCond) {
+            return Promise.resolve({
+              childId: 'kid-c1-fail',
+              result: Promise.resolve({ output: [], diagnostic: 'invalid model config', stopReason: 'error' }),
+              dispose: () => Promise.resolve(),
+            });
+          }
+          return Promise.resolve({
+            childId: 'kid-c1-ok',
+            result: Promise.resolve({
+              output: [{ type: 'text', text: JSON.stringify({ pass: true, reason: 'ok' }) }],
+              structured: { pass: true, reason: 'ok' },
+              stopReason: 'completed',
+            }),
+            dispose: () => Promise.resolve(),
+          });
+        }
+        return Promise.resolve({
+          childId: 'kid-' + id + '-' + spawned.length,
+          result: Promise.resolve({ output: [{ type: 'text', text: id + '-done' }], stopReason: 'completed' }),
+          dispose: () => Promise.resolve(),
+        });
+      },
+    };
+    const strictCtx = {
+      get(name) {
+        if (name === 'sessions') return sessionsSvc;
+        if (name === 'subagents') return subagentsSvc;
+        return undefined;
+      },
+      inject(names, fn) {
+        const scope = {
+          effect: (cb) => cb(),
+          get(name) {
+            if (names.includes(name)) {
+              if (name === 'sessions') return sessionsSvc;
+              if (name === 'subagents') return subagentsSvc;
+            }
+            return undefined;
+          },
+          commands: { register: (c) => { commands.set(c.name, c); return () => {}; } },
+          tools: { register: (t) => { tools.set(t.name, t); return () => {}; } },
+        };
+        if (names.includes('sessions')) scope.sessions = sessionsSvc;
+        else Object.defineProperty(scope, 'sessions', { get() { throw new Error('uncommitted service: sessions'); } });
+        if (names.includes('subagents')) scope.subagents = subagentsSvc;
+        fn(scope);
+      },
+    };
+    apply(strictCtx);
+
+    const syncCmd = commands.get('canvas-sync');
+    const patchTool = tools.get('canvas_patch');
+    const wfTool = tools.get('canvas_workflow');
+
+    // 1) Diamond converging into paused Lead (`c1 -> ok1 -> l1` & `c1 -> no1 -> l1`) preserves paused Lead on downstream edit
+    const sidD = 's-audit-diamond-' + Date.now();
+    const diamondPlan = {
+      task: '菱形汇聚热改',
+      nodes: [
+        { id: 'c1', kind: 'condition', label: '判断', role: '判断是否通过' },
+        { id: 'ok1', kind: 'agent', label: '通过分支', role: 'r1' },
+        { id: 'no1', kind: 'agent', label: '拒绝分支', role: 'r2' },
+        { id: 'l1', kind: 'lead', label: '汇聚拍板', role: '拍板' },
+        { id: 'd1', kind: 'agent', label: '下游', role: '初版下游' },
+      ],
+      edges: [
+        { from: 'lead', to: 'c1', type: 'prompt' },
+        { from: 'c1', to: 'ok1', type: 'prompt', branch: 'true' },
+        { from: 'c1', to: 'no1', type: 'prompt', branch: 'false' },
+        { from: 'ok1', to: 'l1', type: 'prompt' },
+        { from: 'no1', to: 'l1', type: 'prompt' },
+        { from: 'l1', to: 'd1', type: 'prompt' },
+      ],
+    };
+    syncCmd.handler({ agent: { id: sidD }, rawInput: encodeURIComponent(JSON.stringify({ enabled: true, plan: diamondPlan })) });
+    const pD = await wfTool.execute({}, { agent: { id: sidD }, signal: new AbortController().signal });
+    assert.equal(pD.status, 'need-lead');
+    assert.deepEqual(spawned.map((s) => s.id), ['c1', 'ok1']);
+
+    // Edit downstream d1 via /canvas-sync on strict Cordis scope -> must preserve AND write .run.json via ctx.get('sessions')!
+    const diamondHot = {
+      ...diamondPlan,
+      nodes: diamondPlan.nodes.map((n) => (n.id === 'd1' ? { ...n, role: '改后下游' } : (n.id === 'l1' ? { ...n, label: '汇聚拍板 v2' } : n))),
+    };
+    const syncD = syncCmd.handler({ agent: { id: sidD }, rawInput: encodeURIComponent(JSON.stringify({ enabled: true, plan: diamondHot })) });
+    assert.ok(syncD.text.includes('paused lead preserved'), 'pruned diamond sibling no1 -> l1 does not falsely invalidate paused Lead');
+    const runDocD = JSON.parse(readFileSync(join(dir, '.dsh', 'canvas', safeSessionFileBase(sidD) + '.run.json'), 'utf8'));
+    assert.equal(runDocD.status, 'need-lead');
+    assert.equal(runDocD.waitingLead.label, '汇聚拍板 v2', 'strict Cordis commands scope resolves sessions via root ctx.get');
+
+    // Also verify canvas_patch emits preserveRunStatus: true on downstream edit
+    const patchD = patchTool.execute({ nodes: [{ id: 'd1', role: '再次热改下游' }] }, { agent: { id: sidD } });
+    assert.equal(patchD.preservedPausedLead, true);
+    const canvasDocD = JSON.parse(readFileSync(join(dir, '.dsh', 'canvas', safeSessionFileBase(sidD) + '.json'), 'utf8'));
+    assert.equal(canvasDocD.canvas.preserveRunStatus, true);
+
+    const doneD = await wfTool.execute({ leadResult: '放行汇聚' }, { agent: { id: sidD }, signal: new AbortController().signal });
+    assert.equal(doneD.status, 'done');
+    assert.deepEqual(spawned.map((s) => s.id), ['c1', 'ok1', 'd1']);
+
+    // 2) Parallel Lead inserted earlier in topo order must NOT steal l1's leadResult
+    spawned.length = 0;
+    const sidP = 's-audit-parlead-' + Date.now();
+    const basePar = {
+      task: '并行 Lead 优先级',
+      nodes: [
+        { id: 'a', kind: 'agent', label: 'A', role: 'r1' },
+        { id: 'l1', kind: 'lead', label: 'L1', role: '拍板 1' },
+        { id: 'b', kind: 'agent', label: 'B', role: 'r2' },
+      ],
+      edges: [
+        { from: 'lead', to: 'a', type: 'prompt' },
+        { from: 'a', to: 'l1', type: 'prompt' },
+        { from: 'l1', to: 'b', type: 'prompt' },
+      ],
+    };
+    syncCmd.handler({ agent: { id: sidP }, rawInput: encodeURIComponent(JSON.stringify({ enabled: true, plan: basePar })) });
+    assert.equal((await wfTool.execute({}, { agent: { id: sidP }, signal: new AbortController().signal })).status, 'need-lead');
+    const patchP = patchTool.execute({
+      nodes: [{ id: 'l0', kind: 'lead', label: 'L0', role: '新增并行拍板' }],
+      edges: [{ from: 'lead', to: 'l0', type: 'prompt' }, { from: 'l0', to: 'b', type: 'prompt' }],
+    }, { agent: { id: sidP } });
+    assert.equal(patchP.preservedPausedLead, true);
+    // Resuming with L1's leadResult must consume L1 (NOT L0), then pause on L0!
+    const stepP2 = await wfTool.execute({ leadResult: 'L1 结论' }, { agent: { id: sidP }, signal: new AbortController().signal });
+    assert.equal(stepP2.status, 'need-lead');
+    assert.equal(stepP2.node.label, 'L0', 'L1 consumed its own leadResult and then paused on newly added L0');
+    assert.equal(stepP2.results.l1, 'L1 结论');
+    assert.equal(stepP2.results.l0, undefined);
+
+    // 3) Invalidating edit (global refs / task cleared / upstream edit) sets resetPausedLead & rejects stale leadResult
+    const sidInv = 's-audit-inv-' + Date.now();
+    const refPlan = {
+      task: '有全局参考的任务',
+      refs: ['spec-v1.md'],
+      nodes: [
+        { id: 'a', kind: 'agent', label: 'A', role: 'r1' },
+        { id: 'l1', kind: 'lead', label: 'L1', role: '拍板' },
+        { id: 'b', kind: 'agent', label: 'B', role: 'r2' },
+      ],
+      edges: [
+        { from: 'lead', to: 'a', type: 'prompt' },
+        { from: 'a', to: 'l1', type: 'prompt' },
+        { from: 'l1', to: 'b', type: 'prompt' },
+      ],
+    };
+    syncCmd.handler({ agent: { id: sidInv }, rawInput: encodeURIComponent(JSON.stringify({ enabled: true, plan: refPlan })) });
+    assert.equal((await wfTool.execute({}, { agent: { id: sidInv }, signal: new AbortController().signal })).status, 'need-lead');
+    const badRefPatch = patchTool.execute({ refs: ['spec-v2.md'] }, { agent: { id: sidInv } });
+    assert.equal(badRefPatch.resetPausedLead, true, 'global refs change resets paused Lead and flags resetPausedLead');
+    assert.ok(patchTool.output.render({}, badRefPatch)[0].text.includes('已重置暂停进度'));
+    const staleRes = await wfTool.execute({ leadResult: '旧的同意结论' }, { agent: { id: sidInv }, signal: new AbortController().signal });
+    assert.ok(staleRes.error && staleRes.error.includes('没有可恢复的暂停中 Lead'), 'stale leadResult is rejected instead of silently bypassing Lead after reset');
+
+    // 4) Failed upstream condition blocks newly added outgoing edges while paused at fallback Lead
+    spawned.length = 0;
+    failCond = true;
+    const sidF = 's-audit-failcond-' + Date.now();
+    const failPlan = {
+      task: '失败条件节点热改',
+      nodes: [
+        { id: 'c1', kind: 'condition', label: '坏裁判', role: 'check' },
+        { id: 'ok1', kind: 'agent', label: '支路', role: 'r1' },
+        { id: 'l1', kind: 'lead', label: '兜底拍板', role: '拍板' },
+        { id: 'end1', kind: 'agent', label: '收尾', role: 'r2' },
+      ],
+      edges: [
+        { from: 'lead', to: 'c1', type: 'prompt' },
+        { from: 'c1', to: 'ok1', type: 'prompt', branch: 'true' },
+        { from: 'ok1', to: 'l1', type: 'prompt' },
+        { from: 'l1', to: 'end1', type: 'prompt' },
+      ],
+    };
+    syncCmd.handler({ agent: { id: sidF }, rawInput: encodeURIComponent(JSON.stringify({ enabled: true, plan: failPlan })) });
+    const pF = await wfTool.execute({}, { agent: { id: sidF }, signal: new AbortController().signal });
+    assert.equal(pF.status, 'need-lead');
+    spawned.length = 0;
+    const patchF = patchTool.execute({
+      nodes: [{ id: 'sneak', kind: 'agent', label: '偷跑节点', role: '不应执行' }],
+      edges: [{ from: 'c1', to: 'sneak', type: 'prompt', branch: 'false' }, { from: 'sneak', to: 'end1', type: 'prompt' }],
+    }, { agent: { id: sidF } });
+    assert.equal(patchF.preservedPausedLead, true);
+    const doneF = await wfTool.execute({ leadResult: '人工接管' }, { agent: { id: sidF }, signal: new AbortController().signal });
+    assert.equal(doneF.status, 'done');
+    assert.deepEqual(spawned.map((s) => s.id), ['end1'], 'newly added edge off failed condition c1 stays blocked and pruned, and c1 is not re-run');
+
+    // 5) Direct reconcilePausedLeadState checks: missing prevPlan fails closed, task cleared invalidates,
+    //    implicit structured edge change invalidates, deleted loop clears stale loopFeedback & nodeAttempts, max < used invalidates
+    const curLoopRun = {
+      effectiveTask: 'T1',
+      hadPlanTask: true,
+      done: new Set(['a']),
+      pruned: new Set(),
+      blockedEdges: new Set(),
+      fallbackLinks: [],
+      results: { a: 'ok' },
+      labels: { a: 'A' },
+      failed: {},
+      emptyOutputs: {},
+      decisions: {},
+      loopCounts: { 'g->l1|prompt|false': 2 },
+      loopHistory: { 'g->l1|prompt|false': [{ round: 1, reason: 'r1' }, { round: 2, reason: 'r2' }] },
+      loopFeedback: { l1: { retry: 2, max: 3, sourceLabel: 'G', reason: 'retry' } },
+      nodeAttempts: { l1: 2, g: 2 },
+      loopWarmChild: {},
+      loopExhausted: [],
+      waitingLead: { id: 'l1', label: 'L1', role: 'r', loopFeedback: { retry: 2, max: 3, sourceLabel: 'G', reason: 'retry' } },
+      nodeStats: { a: { id: 'a', label: 'A', runs: 1 }, l1: { id: 'l1', label: 'L1', runs: 2 } },
+    };
+    const prevLoopPlan = {
+      task: 'T1',
+      nodes: [
+        { id: 'a', kind: 'agent', label: 'A', role: 'r' },
+        { id: 'l1', kind: 'lead', label: 'L1', role: 'r' },
+        { id: 'g', kind: 'condition', label: 'G', role: 'check' },
+        { id: 'end', kind: 'agent', label: 'End', role: 'r' },
+      ],
+      edges: [
+        { from: 'lead', to: 'a', type: 'prompt' },
+        { from: 'a', to: 'l1', type: 'prompt' },
+        { from: 'l1', to: 'g', type: 'prompt' },
+        { from: 'g', to: 'end', type: 'prompt', branch: 'true' },
+        { from: 'g', to: 'l1', type: 'prompt', branch: 'false', loop: true, maxIterations: 3 },
+      ],
+    };
+
+    assert.equal(reconcilePausedLeadState(null, { enabled: true, plan: prevLoopPlan }, curLoopRun).preserved, false, 'missing prevPlan fails closed');
+    assert.equal(reconcilePausedLeadState(prevLoopPlan, { enabled: true, plan: { ...prevLoopPlan, task: '' } }, curLoopRun, { prevRawTask: 'T1' }).reason, 'task-cleared');
+
+    // Adding implicit outgoing structured edge from completed node 'a' invalidates
+    const withStruct = { ...prevLoopPlan, edges: [...prevLoopPlan.edges, { from: 'a', to: 'end', type: 'structured' }] };
+    assert.equal(reconcilePausedLeadState(prevLoopPlan, { enabled: true, plan: withStruct }, curLoopRun).preserved, false, 'new outgoing structured edge from completed node invalidates');
+
+    // Lowering maxIterations below already-used count (2 > 1) invalidates
+    const lowerMax = {
+      ...prevLoopPlan,
+      edges: prevLoopPlan.edges.map((e) => (e.loop ? { ...e, maxIterations: 1 } : e)),
+    };
+    assert.ok(reconcilePausedLeadState(prevLoopPlan, { enabled: true, plan: lowerMax }, curLoopRun).reason.startsWith('loop-max-below-used'));
+
+    // Removing the loop edge preserves paused Lead and prunes stale loopFeedback & nodeAttempts!
+    const noLoop = { ...prevLoopPlan, edges: prevLoopPlan.edges.filter((e) => !e.loop) };
+    const recNoLoop = reconcilePausedLeadState(prevLoopPlan, { enabled: true, plan: noLoop }, curLoopRun);
+    assert.equal(recNoLoop.preserved, true);
+    assert.equal(recNoLoop.state.waitingLead.loopFeedback, undefined, 'deleted loop clears waitingLead.loopFeedback');
+    assert.deepEqual(recNoLoop.state.loopFeedback, {});
+    assert.deepEqual(recNoLoop.state.nodeAttempts, {}, 'deleted loop clears stale nodeAttempts');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

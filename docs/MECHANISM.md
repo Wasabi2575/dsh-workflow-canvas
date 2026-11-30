@@ -13,7 +13,7 @@ at run time, and how memory cold-resume, fallbacks, and live status tracking wor
 
 The plugin splits cleanly into two halves:
 - **Client (`client.js`)**: Mounted as a right-sidebar `Workflow` tab (`keepMounted: true`, keyed by `sessionId` for isolation, preserving state while collapsed). Owns visual editing, live cross-tab preset sync, global layout preferences, `rAF`-coalesced rendering, visibility-aware adaptive polling, shortcuts, visual effects, and live status rendering.
-- **Host (`index.js` + `lib/graph.js` + `lib/telemetry.js`)**: Registers the bundled `workflow-canvas` skill, compact per-session `systemPrompt.context`, two commands (`/canvas-sync` and `/canvas-stop`), and four tools (`canvas_inspect`, `canvas_generate`, `canvas_patch`, `canvas_workflow`). Owns real subagent execution, head+tail upstream output clipping, safe read-only transient backoff retry, unified cancellation, LRU memory/disk hygiene, and atomic state persistence.
+- **Host (`index.js` + `lib/graph.js` + `lib/presets.js` + `lib/telemetry.js`)**: Registers the bundled `workflow-canvas` skill, compact per-session `systemPrompt.context`, two commands (`/canvas-sync` and `/canvas-stop`), and five tools (`canvas_inspect`, `canvas_preset`, `canvas_generate`, `canvas_patch`, `canvas_workflow`). Owns real subagent execution, head+tail upstream output clipping, safe read-only transient backoff retry, unified cancellation, LRU memory/disk hygiene, and atomic state persistence.
 
 ```mermaid
 flowchart LR
@@ -27,7 +27,7 @@ flowchart LR
     subgraph Host["Host Plugin (index.js)"]
         Sync["/canvas-sync & /canvas-stop"]
         Store["Atomic Disk Store\n.workflow-canvas-state.json"]
-        Tools["canvas_inspect / generate / patch"]
+        Tools["canvas_inspect / preset / generate / patch"]
         Exec["canvas_workflow\nDAG Wave Executor"]
         Sub["ctx.subagents\nReal Child Sessions"]
     end
@@ -45,8 +45,8 @@ flowchart LR
 
 ### Sync & Conflict-Free Editing
 1. **Canvas → Host (`pushPlan` → `/canvas-sync`)**:
-   - Triggered when pressing **● ON**, clicking `↥ Sync`, or starting a chat turn while `enabled && dirty` (suppressed while `runState.status` is `running` or `need-lead` so replying at a Lead gate never wipes paused progress).
-   - The Host stores the plan per session in LRU-bounded `canvasBySession` and persists it via `writeFileAtomic` (unique temp file → `renameSync`) to `<DSH_PROFILE_DIR>/.workflow-canvas-state.json` (identical re-syncs preserve any active `waitingLead`).
+   - Triggered when pressing **● ON**, clicking `↥ Sync`, or starting a chat turn while `enabled && dirty` (suppressed while `runState.status === 'running'`; allowed during `need-lead` so downstream edits sync automatically before resuming).
+   - The Host stores the plan per session in LRU-bounded `canvasBySession` and persists it via `writeFileAtomic` (unique temp file → `renameSync`) to `<DSH_PROFILE_DIR>/.workflow-canvas-state.json`. While paused at an intermediate Lead step, both `/canvas-sync` and `canvas_patch` run `reconcilePausedLeadState`: edits to downstream nodes/edges, Lead metadata, or comments **preserve completed upstream outputs and `waitingLead`** (refreshing `.run.json` in place), while edits to completed upstream nodes, entry `task`, preset, or deleting the waiting Lead cleanly reset to `idle`.
 2. **Host → Canvas (Atomic Bridge + Visibility-Aware `stat` Polling)**:
    - `canvas_generate` and `canvas_patch` update `canvasBySession` immediately and atomically publish `<workspace>/.dsh/canvas/<safeSessionId>.json` with a monotonic `at` timestamp.
    - The client probes `remote.workspaceFiles.stat` first and skips `read` when `value.version` is unchanged or absent (`workspace-file/not-found`). Polling pauses completely while collapsed or hidden (`[data-dockkit-content]` `aria-hidden`/`inert`), wakes on frame 0 via `MutationObserver` on expand, and adapts between 1.5s (active) and 4s (idle disabled).
@@ -132,7 +132,7 @@ The three link types are distinct runtime channels, not just visual colour codin
 ## 6. Per-Session Context, Skill & Tool Discovery
 
 To keep the agent aligned with an enabled canvas without leaking instructions into disabled chats or subagents, the plugin combines four layers:
-1. **Per-session `systemPrompt.context` injection**: Strictly scoped by `sessionId` (never injected into subagents), injecting a live canvas summary on each turn (node overview, controlled retry loop count, global refs count, memory/permission/partial-resume hints; or when paused at a Lead step, the pending Lead role, `leadResult` / `cancel: true` / `reset: true`, and any loop rejection feedback).
+1. **Per-session `systemPrompt.context` injection**: Strictly scoped by `sessionId` (never injected into subagents), injecting a live canvas summary on each turn (node overview, controlled retry loop count, global refs count, memory/permission/partial-resume hints; or when paused at a Lead step, the pending Lead role, `leadResult` / `cancel: true` / `reset: true`, paused-Lead downstream `canvas_patch` guidance, and any loop rejection feedback).
 2. **Bundled skill provider**: `index.js` registers `workflow-canvas` via `ctx.skills.registerProvider` with bilingual trigger keywords (`画布 / 工作流 / 预设 / 条件分支 / 回环 / 注释`) and all 5 `canvas_*` tool names, serving [skills/workflow-canvas/SKILL.md](../skills/workflow-canvas/SKILL.md).
 3. **Tool-level pointers**: `canvas_inspect`, `canvas_preset`, `canvas_generate`, `canvas_patch`, and `canvas_workflow` descriptions work together with the `workflow-canvas` skill while tool schemas stay available in context.
 4. **Optional `AGENTS.md` rule**: Adding a single line in a project's `AGENTS.md` guarantees deterministic skill loading in every session.

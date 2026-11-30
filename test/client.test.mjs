@@ -1664,3 +1664,54 @@ test('interaction matrix (UI): comment frame wrapping loop & condition nodes sur
   assert.equal(merged[0].title, '回环修复区 v2');
   assert.deepEqual([...c.nodesInsideComment(merged[0], lrNodes2)].map((n) => n.id).sort(), ['gate', 'impl']);
 });
+
+test('authoritative idle runState never re-locks deriveLeadStatuses or entryRunButtonState into Awaiting Lead', () => {
+  const c = loadClientTestExports();
+  const nodes = [
+    { id: 'lead', kind: 'lead', label: 'Lead', task: 'run me', x: 0, y: 0 },
+    { id: 'a', kind: 'agent', label: 'A', role: 'r1', x: 200, y: 0 },
+    { id: 'l1', kind: 'lead', label: '拍板', role: 'decide', x: 400, y: 0 },
+    { id: 'b', kind: 'agent', label: 'B', role: 'r2', x: 600, y: 0 },
+  ];
+  const edges = [
+    { id: 'e1', from: 'lead', to: 'a', type: 'prompt' },
+    { id: 'e2', from: 'a', to: 'l1', type: 'prompt' },
+    { id: 'e3', from: 'l1', to: 'b', type: 'prompt' },
+  ];
+  const reachableIds = new Set(['lead', 'a', 'l1', 'b']);
+
+  // While backend reports authoritative `idle` (e.g. after an invalidating edit or stop),
+  // even if historical `statusById` still has `a: 'done'`, Lead l1 MUST NOT re-lock into ready!
+  const idleDerived = c.deriveLeadStatuses({
+    enabled: true,
+    nodes,
+    edges,
+    statusById: { a: 'done' },
+    sessionRunning: false,
+    runState: { status: 'idle', waitingLead: null },
+    reachableIds,
+  });
+  assert.equal(idleDerived.leadReadyIds.size, 0, 'authoritative idle prevents stale upstream done from re-locking Lead');
+
+  const btn = c.entryRunButtonState({
+    enabled: true,
+    task: 'run me',
+    sessionRunning: false,
+    waitingLead: null,
+    triggering: false,
+    lang: 'en',
+  });
+  assert.equal(btn.disabled, false, 'Entry Run button stays enabled when runState is authoritative idle');
+
+  // Meanwhile, authoritative `need-lead` still highlights waitingLead cleanly
+  const pausedDerived = c.deriveLeadStatuses({
+    enabled: true,
+    nodes,
+    edges,
+    statusById: { a: 'done' },
+    sessionRunning: false,
+    runState: { status: 'need-lead', waitingLead: { id: 'l1', label: '拍板' } },
+    reachableIds,
+  });
+  assert.equal(pausedDerived.leadReadyIds.has('l1'), true);
+});

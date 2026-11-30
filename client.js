@@ -231,6 +231,7 @@ window.__ModuleLoader__.load({
         loadedPreset: '已载入预设', invalidPreset: '预设内容无效', deletedPreset: '已删除预设',
         syncFailed: '同步失败', upToDate: '已是最新', syncedToHost: '已同步到 Host',
         syncedWithStdWarn: '已同步（含可写/命令节点，请确认主对话权限已放开）',
+        syncedPausedLead: '已同步（仅调整下游时将保留 Lead 暂停进度）',
         cannotOpen: '无法打开会话', undoDone: '已撤销', undoNone: '没有可撤销的操作', redoDone: '已重做', redoNone: '没有可重做的操作',
         leadLocked: '入口 Lead 不能删除',
         tipLead: 'Lead 步骤在主对话执行（暂停待拍板 / 终审完成状态会同步显示在画布上）',
@@ -255,7 +256,7 @@ window.__ModuleLoader__.load({
           '4. 节点左侧为统一通用输入口，可直接接收任意颜色的连线；拖已连接的左口可断开最近一条连线。',
           '5. 每个节点可设模型、推理强度、能力范围、备用模型、是否记忆；右上角「+ 参考」可挂载参考文件/规则清单（入口 Lead 为全局参考，其他节点为局部参考）；复杂任务/分工/条件可点 ⤢ 展开大框编辑。',
           '6. 连好后点左上角「● 已启用」，可直接点入口节点「▶ 运行」或在对话说「跑一次」开跑；运行中或停在「⏸ 待拍板」时，点左上角或入口节点旁的「⏹ 终止」即可一键中止全部子代理并解除等待状态。',
-          '7. 遇到 Lead 节点会暂停，我做完再把结果交回去继续（或在对话里说「取消」即可结束流程）。',
+          '7. 遇到 Lead 节点会暂停，我做完再把结果交回去继续（或在对话里说「取消」即可结束流程）；暂停期间直接修改下游节点/提示词/连线并继续，会自动保留已完成上游缓存并按新下游执行。',
           '8. 无有效入口路径的节点显示虚线并跳过；无出边统一用黄色框和虚线警示，合法终端仍可执行。',
           '9. 右键单击节点 / 连线 / 空白处可弹出快捷菜单（含线上插点、设为回环、复制删除、新建节点等）；按住右键划过连线可切断（可在「⋯」开关）。',
           '10. 点右上角「☰ 预设」可保存当前画布（连同横/竖排方向），多会话实时同步并支持点 ↻ 刷新；切换横/竖排会自动记住默认偏好供新会话沿用。',
@@ -486,6 +487,7 @@ window.__ModuleLoader__.load({
         loadedPreset: 'Loaded preset', invalidPreset: 'Preset content is invalid', deletedPreset: 'Deleted preset',
         syncFailed: 'Sync failed', upToDate: 'Already up to date', syncedToHost: 'Synced to host',
         syncedWithStdWarn: 'Synced (has write/tool nodes — check main chat permission mode)',
+        syncedPausedLead: 'Synced (downstream edits keep paused Lead progress)',
         cannotOpen: 'Cannot open the session', undoDone: 'Undone', undoNone: 'Nothing to undo', redoDone: 'Redone', redoNone: 'Nothing to redo',
         leadLocked: 'The entry Lead cannot be deleted',
         tipLead: 'Lead steps run in the main chat (paused / completed Lead status syncs to the canvas)',
@@ -510,7 +512,7 @@ window.__ModuleLoader__.load({
           '4. Every node has one universal left input that accepts any incoming wire; drag a connected input away to detach the latest wire.',
           '5. Each node sets model, reasoning, capability scope, fallback model and memory; use top-right + Refs to attach reference files/rules (global on Entry Lead, local on other nodes); click ⤢ to expand a larger editor for long text.',
           '6. Press ● ON, then click ▶ Run on the Entry Lead or ask in chat to start; while running or paused at a Lead gate, click ⏹ Stop beside ● ON (or on the Entry card) to abort all running subagents and clear the pause.',
-          '7. The run pauses at intermediate Lead nodes for your decision (reply to continue, or ask to cancel / click ⏹ Stop).',
+          '7. The run pauses at intermediate Lead nodes for your decision (reply to continue, or ask to cancel / click ⏹ Stop); editing downstream nodes/edges while paused keeps completed upstream outputs and applies immediately on resume.',
           '8. Nodes without an active entry path are dashed and skipped. No out-link always uses a yellow badge and dashed warning border; legal terminal nodes can still run.',
           '9. Right-click a node, wire, or blank canvas for context actions (insert on wire, create loop, duplicate/delete, add nodes); right-drag across a wire to cut it (toggle under ⋯).',
           '10. Open ☰ Presets to save the current canvas (including horizontal/vertical direction) — presets sync live across open chats with a manual ↻ refresh button; toggling layout direction is remembered for new sessions.',
@@ -3873,6 +3875,8 @@ window.__ModuleLoader__.load({
       const [statusById, setStatusById] = useState({});
       const [runsById, setRunsById] = useState({});
       const [runState, setRunState] = useState(null);
+      const runStateRef = useRef(null);
+      runStateRef.current = runState;
       const [decisionViewFor, setDecisionViewFor] = useState(null);
       const [refsEditFor, setRefsEditFor] = useState(null);
       const [sessionRunning, setSessionRunning] = useState(false);
@@ -3950,7 +3954,7 @@ window.__ModuleLoader__.load({
       const didInitSaveRef = useRef(false);
       const activePresetRef = useRef((initial && typeof initial.presetName === 'string') ? initial.presetName : '');
       const lastSyncedPresetsRef = useRef('');
-      const lastSyncedPresetNameRef = useRef('');
+      const lastSyncedPresetNameRef = useRef(activePresetRef.current);
       const lastSyncedCommentsRef = useRef('');
       const lastLocalEditAtRef = useRef(initial && typeof initial.at === 'number' ? initial.at : 0);
       useEffect(() => {
@@ -4030,6 +4034,7 @@ window.__ModuleLoader__.load({
           if (syncAfterRemoteRef.current) {
             syncAfterRemoteRef.current = false;
             lastSync.current = planSig(enabled, nodes, edges);
+            lastSyncedPresetNameRef.current = activePresetRef.current || '';
           }
           return;
         }
@@ -4091,10 +4096,10 @@ window.__ModuleLoader__.load({
         return { ...c, ...(inside.length ? { nodeIds: inside } : null) };
       });
 
-      // Publishing costs one visible command row in the conversation, so it only
-      // happens when the user enables the canvas, loads a preset/import, clears,
-      // or asks for it explicitly.
-      const pushPlan = (nextEnabled, overrideNodes, overrideEdges, overrideParallel, overrideComments) => {
+      // Publishing renders a command card in chat (`recordInput: false` only omits the
+      // encoded payload args from history), so it only runs on enable, preset/import/clear,
+      // manual Sync, Entry Run, or turn-start when `enabled && dirty`.
+      const pushPlan = (nextEnabled, overrideNodes, overrideEdges, overrideParallel, overrideComments, syncOpts) => {
         try {
           const face = sessionFace(sessionId);
           if (!face || typeof face.command !== 'function') { flash(t('syncFailed')); return Promise.resolve(false); }
@@ -4107,7 +4112,8 @@ window.__ModuleLoader__.load({
           const curPresetName = activePresetRef.current || '';
           const wireComments = serializeWireComments(curComments, curNodes);
           const commentsSig = JSON.stringify(wireComments);
-          if (sig === lastSync.current && presetsSig === lastSyncedPresetsRef.current && curPresetName === lastSyncedPresetNameRef.current && commentsSig === lastSyncedCommentsRef.current) {
+          const forceResetRun = Boolean(syncOpts && syncOpts.forceResetRun);
+          if (!forceResetRun && sig === lastSync.current && presetsSig === lastSyncedPresetsRef.current && curPresetName === lastSyncedPresetNameRef.current && commentsSig === lastSyncedCommentsRef.current) {
             setDirty(false);
             flash(t('upToDate'));
             return Promise.resolve(true);
@@ -4116,6 +4122,19 @@ window.__ModuleLoader__.load({
           if (curPresetName) wireObj.presetName = curPresetName;
           if (wireComments.length) wireObj.comments = wireComments;
           wireObj.presets = curPresets;
+          const curRunState = runStateRef.current;
+          const waitingLeadId = curRunState && curRunState.status === 'need-lead' && curRunState.waitingLead && curRunState.waitingLead.id
+            ? curRunState.waitingLead.id
+            : '';
+          const presetChanged = Boolean(curPresetName && lastSyncedPresetNameRef.current && curPresetName !== lastSyncedPresetNameRef.current);
+          const keepLocalPausedLead = Boolean(
+            nextEnabled
+            && !forceResetRun
+            && !wireObj.error
+            && waitingLeadId
+            && !presetChanged
+            && curNodes.some((n) => n && n.id === waitingLeadId && n.kind === 'lead'),
+          );
           const line = '/canvas-sync ' + encodeURIComponent(JSON.stringify(wireObj));
           const hasStandardAgent = nextEnabled && curNodes.some((n) => n && n.kind !== 'lead' && n.kind !== 'condition' && (n.preset || 'standard') !== 'minimal');
           return face.command(line).then((ack) => {
@@ -4125,10 +4144,14 @@ window.__ModuleLoader__.load({
               lastSyncedPresetNameRef.current = curPresetName;
               lastSyncedCommentsRef.current = commentsSig;
               setDirty(false);
-              setRunState(null);
-              setDecisionViewFor(null);
-              snapshotStaleCatalog();
-              flash(hasStandardAgent ? t('syncedWithStdWarn') : t('syncedToHost'));
+              if (!keepLocalPausedLead) {
+                setRunState({ status: 'idle', waitingLead: null });
+                setDecisionViewFor(null);
+                snapshotStaleCatalog();
+              } else if (pollWakeRef.current) {
+                pollWakeRef.current();
+              }
+              flash(keepLocalPausedLead ? t('syncedPausedLead') : (hasStandardAgent ? t('syncedWithStdWarn') : t('syncedToHost')));
               return true;
             }
             flash(t('syncFailed'));
@@ -4310,9 +4333,10 @@ window.__ModuleLoader__.load({
       // Sync the moment a user message starts a turn, so this turn's tool call
       // already sees the latest canvas. Falls back to the turn end if the start
       // edge was missed; `dirty` clears on success so only one fires.
-      // Never auto-sync while a workflow is running or paused at Lead (`need-lead`),
-      // otherwise replying to approve a Lead step after a minor canvas tweak would
-      // trigger `/canvas-sync` and wipe the paused run progress.
+      // Never auto-sync while subagents are actively running (`running`).
+      // While paused at a Lead step (`need-lead`), syncing dirty edits is safe:
+      // the host reconciles downstream edits in place while keeping completed upstream
+      // outputs, and only resets to `idle` if the waiting Lead or completed upstream changed.
       const runStatusForSync = runState && typeof runState.status === 'string' ? runState.status : '';
       const liveRef = useRef({ enabled, dirty, pushPlan, runStatus: runStatusForSync });
       liveRef.current = { enabled, dirty, pushPlan, runStatus: runStatusForSync };
@@ -4327,8 +4351,8 @@ window.__ModuleLoader__.load({
           try { running = Boolean(face.getSnapshot().running); } catch (_e) { running = false; }
           if (running !== wasRunning) {
             const live = liveRef.current;
-            const runBusyOrPaused = live.runStatus === 'running' || live.runStatus === 'need-lead';
-            if (live.enabled && live.dirty && !runBusyOrPaused) live.pushPlan(true);
+            const runBusy = live.runStatus === 'running';
+            if (live.enabled && live.dirty && !runBusy) live.pushPlan(true);
           }
           wasRunning = running;
         };
@@ -6283,6 +6307,7 @@ window.__ModuleLoader__.load({
         if (fromRemote) {
           skipDirtyOnce.current = true;
           syncAfterRemoteRef.current = true;
+          lastSyncedPresetNameRef.current = activePresetRef.current || '';
           setDirty(false);
         }
         if (typeof normalizedDoc.enabled === 'boolean') {
@@ -6405,7 +6430,11 @@ window.__ModuleLoader__.load({
           return kept.concat(added);
         });
         setSelectedIds([]);
-        snapshotStaleCatalog();
+        const keepRemoteRunBadges = Boolean(
+          merge && fromRemote && (doc.preserveRunStatus === true
+            || (runStateRef.current && runStateRef.current.status === 'need-lead')),
+        );
+        if (!keepRemoteRunBadges) snapshotStaleCatalog();
         if (!merge) {
           const nextComments = mergeCommentsForDoc([], normalizedDoc.comments, [], finalNodes, false, relaidOut);
           setComments(nextComments);
@@ -6626,7 +6655,16 @@ window.__ModuleLoader__.load({
                 lastRunText = runText;
                 if (runStatSig) lastRunStatSig = runStatSig;
                 if (parsed && typeof parsed === 'object') {
-                  setRunState(parsed.status === 'idle' ? null : parsed);
+                  // Keep authoritative `status: 'idle'` in `runState` (never erase to `null`),
+                  // and stale historical subagent badges when transitioning out of an active/paused run.
+                  const prevSt = runStateRef.current && typeof runStateRef.current.status === 'string'
+                    ? runStateRef.current.status
+                    : '';
+                  if (parsed.status === 'idle' && prevSt && prevSt !== 'idle') {
+                    snapshotStaleCatalog();
+                    setDecisionViewFor(null);
+                  }
+                  setRunState(parsed);
                 }
               } else if (!runUnchanged && runText && runText === lastRunText && runStatSig) {
                 lastRunStatSig = runStatSig;
@@ -6735,7 +6773,7 @@ window.__ModuleLoader__.load({
         }
         if (enabled) {
           skipDirtyOnce.current = true;
-          pushPlan(true, clonedNodes, clonedEdges, undefined, clonedComments);
+          pushPlan(true, clonedNodes, clonedEdges, undefined, clonedComments, { forceResetRun: true });
         }
         setNodes(clonedNodes);
         setEdges(clonedEdges);
@@ -6760,7 +6798,7 @@ window.__ModuleLoader__.load({
         activePresetRef.current = tpl.name || tpl.id || '';
         if (enabled) {
           skipDirtyOnce.current = true;
-          pushPlan(true, clonedNodes, clonedEdges, undefined, []);
+          pushPlan(true, clonedNodes, clonedEdges, undefined, [], { forceResetRun: true });
         }
         setNodes(clonedNodes);
         setEdges(clonedEdges);

@@ -61,6 +61,8 @@ import {
   analyzeCanvasWarnings,
   normalizeCanvas,
   applyPatch,
+  computePrunedIds,
+  reconcilePausedLeadState,
 } from './lib/graph.js';
 import {
   MAX_STORED_SESSIONS,
@@ -535,14 +537,15 @@ async function spawnNode(scope, plan, node, results, parent, signal, sid, failed
  * resolves a session's root from its header cwd, so the client reads the same
  * relative path back through the Remote.
  */
-/** Resolve a Cordis service safely: prefer `scope.get(name)` so uncommitted services return undefined instead of throwing. */
+/** Resolve a Cordis service safely: prefer `scope.get(name)` and never touch direct property getters on Cordis contexts (which throw if uncommitted). */
 function resolveService(scope, name) {
   if (!scope) return null;
   if (typeof scope.get === 'function') {
     try {
-      const viaGet = scope.get(name);
-      if (viaGet) return viaGet;
-    } catch (_e) { /* fall through */ }
+      return scope.get(name) || null;
+    } catch (_e) {
+      return null;
+    }
   }
   try {
     return scope[name] || null;
@@ -567,6 +570,7 @@ function activeCanvasIds(extraId) {
 }
 
 let lastPublishCanvasAt = 0;
+let lastPublishRunAt = 0;
 
 function publishCanvas(scope, sessionId, canvas) {
   try {
@@ -616,7 +620,8 @@ function publishRunState(scope, sessionId, runState) {
     const root = live && live.header && live.header.cwd;
     if (!root) return false;
     const dir = join(root, '.dsh', 'canvas');
-    const payload = { ...(runState || {}), at: Date.now() };
+    lastPublishRunAt = Math.max(Date.now(), lastPublishRunAt + 1);
+    const payload = { ...(runState || {}), at: lastPublishRunAt };
     if (payload.decisions) payload.decisions = compactDecisionsForTelemetry(payload.decisions);
     writeFileAtomic(join(dir, safeId + '.run.json'), JSON.stringify(payload));
     cleanupStaleCanvasFiles(dir, { activeIds: activeCanvasIds(sessionId) });
@@ -806,6 +811,27 @@ function abortSessionRun(scope, sessionId, rootAgent, opts) {
   return { stopped: true, wasRunning, wasWaiting };
 }
 
+function emitRunStateFor(scope, sid, st, status, waitingLead, reasonOverride) {
+  if (!sid || !st) return;
+  const { loopCounts, nodeAttempts } = buildLoopTelemetry(st);
+  const summary = buildRunSummarySnapshot(st, {
+    status,
+    waitingLead,
+    haltedReason: reasonOverride || st.haltedReason || '',
+  });
+  publishRunState(scope, sid, {
+    status,
+    done: Array.from(st.done || []),
+    decisions: { ...(st.decisions || {}) },
+    pruned: Array.from(st.pruned || []),
+    blockedEdges: Array.from(st.blockedEdges || []),
+    loopCounts,
+    nodeAttempts,
+    waitingLead: waitingLead ? { id: waitingLead.id, label: waitingLead.label } : null,
+    summary,
+  });
+}
+
 async function runPlan(scope, args, exec) {
   const agent = exec && exec.agent;
   const sid = agent && agent.id !== undefined ? String(agent.id) : '';
@@ -936,7 +962,7 @@ function buildActiveCanvasContext(sid) {
       '画布暂停在中间 Lead「' + wl.label + '」（' + (wl.role || wl.label) + '）' + loopHint + '：',
       '- 拍板/继续：整理结论调用 `canvas_workflow({ leadResult: "..." })`。',
       '- 取消：`canvas_workflow({ cancel: true })`；重跑：`canvas_workflow({ reset: true })`。',
-      '- 改画布：先 `canvas_inspect` 再 `canvas_patch`。',
+      '- 改画布：先 `canvas_inspect` 再 `canvas_patch`（仅调整下游节点/连线会保留已完成上游缓存，继续执行时直接生效）。',
     ].join('\n');
   }
 
@@ -1159,7 +1185,11 @@ async function executePlan(scope, plan, args, exec) {
   }
 
   const overrideTask = typeof opts.task === 'string' ? opts.task.trim() : '';
-  const effectiveTask = overrideTask || String(plan.task || '').trim();
+  const hadPlanTask = Boolean(String(plan.task || '').trim());
+  const existingPausedTask = (sid && opts.reset !== true)
+    ? String((runBySession.get(sid) && runBySession.get(sid).waitingLead && runBySession.get(sid).effectiveTask) || '').trim()
+    : '';
+  const effectiveTask = overrideTask || String(plan.task || '').trim() || existingPausedTask;
   if (!effectiveTask) {
     return { error: '请先在入口 Lead 节点填写「本次任务」，或在调用 canvas_workflow 时传入 task。' };
   }
@@ -1276,6 +1306,8 @@ async function executePlan(scope, plan, args, exec) {
       }
       state = {
         sig,
+        effectiveTask,
+        effectivePlan: plan,
         done: new Set(Array.from(base.done || []).filter((id) => byId.has(id))),
         results: { ...(base.results || {}) },
         labels: { ...(base.labels || {}) },
@@ -1364,9 +1396,27 @@ async function executePlan(scope, plan, args, exec) {
     }
   }
 
+  if (!wantPartial && state && state.waitingLead && state.sig !== sig) {
+    const rec = reconcilePausedLeadState(state.effectivePlan, { enabled: true, plan }, state);
+    if (rec.preserved) {
+      state = rec.state;
+      if (sid) runBySession.set(sid, state);
+    }
+  }
+
+  const resumedPausedLead = Boolean(!wantPartial && opts.reset !== true && state && state.waitingLead && state.sig === sig);
+  if (typeof opts.leadResult === 'string' && !resumedPausedLead) {
+    return {
+      error: '当前会话没有可恢复的暂停中 Lead 步骤（可能画布上游/总任务/全局参考已变更、暂停已取消或宿主已重启）。请去掉 leadResult 后重新调用 canvas_workflow 从头执行。',
+    };
+  }
+
   if (!state || state.sig !== sig) {
     state = {
       sig,
+      effectiveTask,
+      hadPlanTask,
+      effectivePlan: plan,
       done: new Set(),
       results: {},
       labels: {},
@@ -1410,6 +1460,9 @@ async function executePlan(scope, plan, args, exec) {
   if (!state.loopExhausted) state.loopExhausted = [];
   if (typeof state.startedAt !== 'number') state.startedAt = Date.now();
   if (!state.nodeStats) state.nodeStats = {};
+  state.effectiveTask = effectiveTask;
+  state.hadPlanTask = hadPlanTask;
+  state.effectivePlan = plan;
   state.maxParallel = MAX_PARALLEL;
   state.orderIds = orderIds;
   state.nodeMeta = nodeMeta;
@@ -1418,24 +1471,7 @@ async function executePlan(scope, plan, args, exec) {
   const buildLoopProgressList = () => buildLoopTelemetry(state).loops;
 
   const emitRunState = (status, waitingLead, reasonOverride) => {
-    if (!sid) return;
-    const { loopCounts, nodeAttempts } = buildLoopTelemetry(state);
-    const summary = buildRunSummarySnapshot(state, {
-      status,
-      waitingLead,
-      haltedReason: reasonOverride || state.haltedReason || '',
-    });
-    publishRunState(scope, sid, {
-      status,
-      done: Array.from(state.done || []),
-      decisions: { ...state.decisions },
-      pruned: Array.from(state.pruned || []),
-      blockedEdges: Array.from(state.blockedEdges || []),
-      loopCounts,
-      nodeAttempts,
-      waitingLead: waitingLead ? { id: waitingLead.id, label: waitingLead.label } : null,
-      summary,
-    });
+    emitRunStateFor(scope, sid, state, status, waitingLead, reasonOverride);
   };
   emitRunState('running', null);
 
@@ -1496,102 +1532,15 @@ async function executePlan(scope, plan, args, exec) {
     return null;
   };
   const branchSkippedList = () => Array.from(state.pruned).map((id) => labelOf.get(id) || id);
-  const ancestorsOf = (targetId) => {
-    const parents = new Map();
-    for (const e of forwardEdgesOf(plan.edges || [])) {
-      if (!e || !e.from || !e.to) continue;
-      if (!parents.has(e.to)) parents.set(e.to, []);
-      parents.get(e.to).push(e.from);
-    }
-    const seen = new Set();
-    const stack = [targetId];
-    while (stack.length) {
-      const cur = stack.pop();
-      for (const p of parents.get(cur) || []) {
-        if (!seen.has(p)) { seen.add(p); stack.push(p); }
-      }
-    }
-    return seen;
-  };
   const recomputeBranchPrune = () => {
-    // Re-evaluate reachability from entry Lead over non-blocked forward edges so diamond
-    // convergence nodes stay active, while side-channel edges from ancestors of a
-    // condition node (e.g. A --session-ref--> N) cannot bypass a blocked branch gate.
-    const fwdEdges = forwardEdgesOf(plan.edges || []);
-    const condAncestors = new Map();
-    const blockedSources = new Map();
-    for (const e of fwdEdges) {
-      if (!e || !e.from || !e.to) continue;
-      if (!state.blockedEdges.has(edgeKey(e))) continue;
-      if (!blockedSources.has(e.to)) blockedSources.set(e.to, new Set());
-      blockedSources.get(e.to).add(e.from);
-      if (!condAncestors.has(e.from)) condAncestors.set(e.from, ancestorsOf(e.from));
-    }
-
-    const gatedBy = new Map();
-    const addGates = (nodeId, condIds) => {
-      if (!gatedBy.has(nodeId)) gatedBy.set(nodeId, new Set());
-      const set = gatedBy.get(nodeId);
-      for (const c of condIds) set.add(c);
-    };
-    for (const [toId, cSet] of blockedSources.entries()) addGates(toId, cSet);
-
-    const isBypassEdge = (e) => {
-      const directGates = blockedSources.get(e.to);
-      if (directGates) {
-        for (const cId of directGates) {
-          if ((condAncestors.get(cId) || new Set()).has(e.from)) return true;
-        }
+    const skip = new Set(state.done);
+    for (const fid of inFlight.keys()) skip.add(fid);
+    const nextPruned = computePrunedIds(runnable, plan.edges || [], state.blockedEdges, state.fallbackLinks, skip, state.pruned);
+    for (const pid of nextPruned) {
+      if (!state.pruned.has(pid)) {
+        state.pruned.add(pid);
+        state.done.add(pid);
       }
-      if (e.type === 'session-ref') {
-        const inherited = gatedBy.get(e.to);
-        if (inherited) {
-          for (const cId of inherited) {
-            if ((condAncestors.get(cId) || new Set()).has(e.from)) return true;
-          }
-        }
-      }
-      return false;
-    };
-
-    for (let pass = 0; pass <= runnable.length; pass += 1) {
-      const adj = new Map();
-      for (const e of fwdEdges) {
-        if (!e || !e.from || !e.to) continue;
-        if (state.blockedEdges.has(edgeKey(e))) continue;
-        if (state.pruned.has(e.from)) continue;
-        if (isBypassEdge(e)) continue;
-        if (!adj.has(e.from)) adj.set(e.from, []);
-        adj.get(e.from).push(e.to);
-      }
-      for (const fl of state.fallbackLinks || []) {
-        if (!fl || !fl.from || !fl.to || state.pruned.has(fl.from)) continue;
-        if (!adj.has(fl.from)) adj.set(fl.from, []);
-        adj.get(fl.from).push(fl.to);
-      }
-      const active = new Set(['lead']);
-      const queue = ['lead'];
-      for (let i = 0; i < queue.length; i += 1) {
-        const cur = queue[i];
-        for (const next of adj.get(cur) || []) {
-          if (!active.has(next)) { active.add(next); queue.push(next); }
-        }
-      }
-      let addedAny = false;
-      for (const n of runnable) {
-        if (!state.done.has(n.id) && !inFlight.has(n.id) && !active.has(n.id)) {
-          state.pruned.add(n.id);
-          state.done.add(n.id);
-          addedAny = true;
-          const gates = gatedBy.get(n.id);
-          if (gates && gates.size) {
-            for (const e of fwdEdges) {
-              if (e && e.from === n.id && e.to) addGates(e.to, gates);
-            }
-          }
-        }
-      }
-      if (!addedAny) break;
     }
   };
 
@@ -2034,7 +1983,9 @@ async function executePlan(scope, plan, args, exec) {
     const ready = remaining.filter((n) => depsOf(n).every((id) => state.done.has(id)));
     if (!ready.length) return { error: '有节点的依赖无法满足（存在环或悬空依赖）。' };
 
-    const leadNode = ready.find((n) => n.kind === 'lead');
+    const waitingLeadId = state.waitingLead && state.waitingLead.id;
+    const leadNode = (waitingLeadId && ready.find((n) => n.id === waitingLeadId && n.kind === 'lead'))
+      || ready.find((n) => n.kind === 'lead');
     if (!leadNode) return { error: '没有可执行的节点。' };
     const leadSessions = depsOf(leadNode)
       .filter((id) => (plan.edges || []).some((e) => e.to === leadNode.id && e.from === id && e.type === 'session-ref'))
@@ -2281,6 +2232,9 @@ export function apply(ctx) {
   try {
     ctx.inject(['commands'], (scope) => {
       try {
+        // Resolve un-injected services (e.g. `sessions`, `subagents`, `agents`) safely across
+        // both the child command scope (for mocks) and root `ctx` (for DSH Cordis).
+        const cmdServices = { get: (k) => resolveService(scope, k) || resolveService(ctx, k) };
         scope.effect(() => scope.commands.register({
           name: 'canvas-sync',
           description: 'Publish the workflow canvas plan for this session.',
@@ -2302,17 +2256,40 @@ export function apply(ctx) {
               }
               touchMapLRU(canvasBySession, id, next, MAX_STORED_SESSIONS);
               const curRun = runBySession.get(id);
+              const presetSwitched = Boolean(prev && prev.presetName && next && next.presetName && prev.presetName !== next.presetName);
               const sameActivePlan = Boolean(
-                prev && prev.enabled === true && next && next.enabled === true && !next.error
+                !presetSwitched
+                && prev && prev.enabled === true && next && next.enabled === true && !next.error
                 && prev.plan && next.plan && JSON.stringify(prev.plan) === JSON.stringify(next.plan),
               );
-              const keepPausedLead = Boolean(curRun && curRun.waitingLead && sameActivePlan);
-              if (!activeRunBySession.has(id) && !keepPausedLead) {
+              let pausedPreserved = false;
+              if (!activeRunBySession.has(id) && curRun && curRun.waitingLead) {
+                if (sameActivePlan) {
+                  pausedPreserved = true;
+                } else {
+                  const rec = reconcilePausedLeadState(
+                    curRun.effectivePlan || (prev && prev.plan),
+                    next,
+                    curRun,
+                    {
+                      prevPresetName: prev && prev.presetName,
+                      nextPresetName: next && next.presetName,
+                      prevRawTask: prev && prev.plan ? prev.plan.task : '',
+                    },
+                  );
+                  if (rec.preserved) {
+                    runBySession.set(id, rec.state);
+                    emitRunStateFor(cmdServices, id, rec.state, 'need-lead', rec.state.waitingLead);
+                    pausedPreserved = true;
+                  }
+                }
+              }
+              if (!activeRunBySession.has(id) && !pausedPreserved) {
                 runBySession.delete(id);
-                publishRunState(ctx, id, { status: 'idle', decisions: {}, pruned: [], blockedEdges: [], waitingLead: null });
+                publishRunState(cmdServices, id, { status: 'idle', decisions: {}, pruned: [], blockedEdges: [], waitingLead: null });
               }
               saveStore();
-              return { kind: 'success', text: 'canvas synced' };
+              return { kind: 'success', text: pausedPreserved ? 'canvas synced (paused lead preserved)' : 'canvas synced' };
             } catch (error) {
               return { kind: 'error', text: String((error && error.message) || error) };
             }
@@ -2326,7 +2303,7 @@ export function apply(ctx) {
             try {
               const id = agent && agent.id !== undefined ? String(agent.id) : '';
               if (!id) return { kind: 'error', text: 'no session' };
-              abortSessionRun(ctx, id, agent);
+              abortSessionRun(cmdServices, id, agent);
               return { kind: 'success', text: 'workflow stopped' };
             } catch (error) {
               return { kind: 'error', text: String((error && error.message) || error) };
@@ -2438,11 +2415,14 @@ export function apply(ctx) {
           },
           execute: (args, exec) => {
             try {
+              const agent = exec && exec.agent;
+              const sid = agent && agent.id !== undefined ? String(agent.id) : '';
+              if (sid && activeRunBySession.has(sid)) {
+                return { error: '当前会话有工作流正在运行中，请等待完成或先终止后再重新生成画布。' };
+              }
               const result = normalizeCanvas(args || {});
               if (result.error) return { error: result.error };
               const warnings = Array.isArray(result.warnings) ? result.warnings : [];
-              const agent = exec && exec.agent;
-              const sid = agent && agent.id !== undefined ? String(agent.id) : '';
               const previous = sid ? canvasBySession.get(sid) : undefined;
               const nextEnabled = previous ? Boolean(previous.enabled) : true;
               const canvas = {
@@ -2506,6 +2486,8 @@ export function apply(ctx) {
               properties: {
                 delivered: { type: 'boolean' },
                 summary: { type: 'string' },
+                preservedPausedLead: { type: 'boolean' },
+                resetPausedLead: { type: 'boolean' },
                 warnings: { type: 'array', items: { type: 'string' } },
                 error: { type: 'string' },
               },
@@ -2516,7 +2498,10 @@ export function apply(ctx) {
               const warnBlock = Array.isArray(v.warnings) && v.warnings.length
                 ? '\n⚠ 结构提示：\n' + v.warnings.map((w) => '- ' + w).join('\n')
                 : '';
-              return [{ type: 'text', text: v.summary + (v.delivered ? '（画布已就地更新）' : '（画布不可达，未应用）') + warnBlock }];
+              const pauseNote = v.preservedPausedLead
+                ? '（已保留 Lead 暂停进度，继续执行时按新下游生效）'
+                : (v.resetPausedLead ? '（改动影响了已完成上游、总任务/全局参考或待拍板 Lead，已重置暂停进度，请去掉 leadResult 重新调用 canvas_workflow 执行）' : '');
+              return [{ type: 'text', text: v.summary + (v.delivered ? '（画布已就地更新）' : '（画布不可达，未应用）') + pauseNote + warnBlock }];
             },
           },
           execute: (args, exec) => {
@@ -2527,6 +2512,13 @@ export function apply(ctx) {
               if (!payload || !payload.plan) return { error: '当前会话还没有画布数据，先用「启用」同步一次。' };
               const patched = applyPatch(payload.plan, args);
               const nextPlan = patched.plan;
+              const planChanged = patched.touched.length > 0 || patched.removed.length > 0
+                || patched.taskPatched || patched.refsPatched
+                || (Array.isArray(args && args.edges) && args.edges.length > 0)
+                || (Array.isArray(args && args.removeEdges) && args.removeEdges.length > 0);
+              if (planChanged && sid && activeRunBySession.has(sid)) {
+                return { error: '当前会话有工作流正在运行中，请等待完成或先终止后再修改画布结构。' };
+              }
               const validNodeIds = new Set(['lead', ...nextPlan.nodes.map((n) => n.id)]);
               const cmPatched = applyCommentPatch(payload.comments, args, validNodeIds);
               const nextSessionRec = {
@@ -2536,13 +2528,33 @@ export function apply(ctx) {
                 ...(cmPatched.comments.length ? { comments: cmPatched.comments } : null),
               };
               touchMapLRU(canvasBySession, sid, nextSessionRec, MAX_STORED_SESSIONS);
-              const planChanged = patched.touched.length > 0 || patched.removed.length > 0
-                || patched.taskPatched || patched.refsPatched
-                || (Array.isArray(args && args.edges) && args.edges.length > 0)
-                || (Array.isArray(args && args.removeEdges) && args.removeEdges.length > 0);
-              if (planChanged) {
-                runBySession.delete(sid);
-                publishRunState(scope, sid, { status: 'idle', decisions: {}, pruned: [], blockedEdges: [], waitingLead: null });
+              let preservedPausedLead = false;
+              let resetPausedLead = false;
+              if (planChanged && !activeRunBySession.has(sid)) {
+                const curRun = runBySession.get(sid);
+                const wasPausedLead = Boolean(curRun && curRun.waitingLead);
+                if (wasPausedLead) {
+                  const rec = reconcilePausedLeadState(
+                    curRun.effectivePlan || payload.plan,
+                    nextSessionRec,
+                    curRun,
+                    {
+                      prevPresetName: payload.presetName,
+                      nextPresetName: nextSessionRec.presetName,
+                      prevRawTask: payload.plan ? payload.plan.task : '',
+                    },
+                  );
+                  if (rec.preserved) {
+                    runBySession.set(sid, rec.state);
+                    emitRunStateFor(scope, sid, rec.state, 'need-lead', rec.state.waitingLead);
+                    preservedPausedLead = true;
+                  }
+                }
+                if (!preservedPausedLead) {
+                  if (wasPausedLead) resetPausedLead = true;
+                  runBySession.delete(sid);
+                  publishRunState(scope, sid, { status: 'idle', decisions: {}, pruned: [], blockedEdges: [], waitingLead: null });
+                }
               }
               saveStore();
               const patchDoc = {
@@ -2551,6 +2563,7 @@ export function apply(ctx) {
                 edges: nextPlan.edges,
                 removeNodes: patched.removed,
                 removeEdges: patched.removeEdges,
+                ...(!planChanged || preservedPausedLead ? { preserveRunStatus: true } : null),
               };
               if (patched.taskPatched) patchDoc.task = nextPlan.task;
               if (patched.refsPatched) patchDoc.refs = nextPlan.refs || [];
@@ -2567,7 +2580,13 @@ export function apply(ctx) {
                 + '、删除 ' + patched.removed.length + ' 个、连线 ' + nextPlan.edges.length + ' 条'
                 + (cmPatched.touched.length ? ('、更新注释 ' + cmPatched.touched.length + ' 条') : '')
                 + (cmPatched.removed.length ? ('、删除注释 ' + cmPatched.removed.length + ' 条') : '');
-              return { delivered, summary, warnings };
+              return {
+                delivered,
+                summary,
+                ...(preservedPausedLead ? { preservedPausedLead: true } : null),
+                ...(resetPausedLead ? { resetPausedLead: true } : null),
+                warnings,
+              };
             } catch (error) {
               return { error: String((error && error.message) || error) };
             }
@@ -2982,6 +3001,7 @@ export {
   analyzeCanvasWarnings,
   normalizeCanvas,
   applyPatch,
+  reconcilePausedLeadState,
   inspectPlan,
   syncPresetsCatalog,
   handleCanvasPreset,

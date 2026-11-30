@@ -70,7 +70,7 @@ are performed by the conversation itself.
 | `canvas_inspect` | reads the current session canvas (enabled state, active preset name, task, nodes, links, comments) |
 | `canvas_preset` | lists saved user presets & built-in templates (`list`), switches the canvas to a preset/template (`apply`), or enables/disables the canvas in place (`toggle`) — works even while disabled |
 | `canvas_generate` | replaces the canvas with a node/edge/comment sketch |
-| `canvas_patch` | edits in place: update nodes by id, add/remove nodes, links, and comment frames/notes |
+| `canvas_patch` | edits in place: update nodes by id, add/remove nodes, links, and comment frames/notes (downstream edits while paused at a Lead preserve completed upstream outputs) |
 
 `canvas_generate` and `canvas_patch` atomically publish `<workspace>/.dsh/canvas/<session>.json`,
 which the panel polls via `remote.workspaceFiles.stat` (`version`-fingerprinted, pausing while collapsed/hidden and backing off when idle) and applies in merge mode so
@@ -89,7 +89,11 @@ the agent automatically. While running or paused at an intermediate Lead node,
 a unified **`⏹ Stop`** button stays visible beside `● ON` (muted when idle, lighting up red alongside a compact `⏹` on the Entry Lead card while running or paused at an intermediate Lead) to interrupt all running subagents, cancel the root turn, and clear any
 Lead pause via `/canvas-stop`. Intermediate Lead nodes pause with
 `status: "need-lead"` and report `decisions` / `branchSkipped` / `failed` /
-`emptyOutputs` / `loops` plus `session` handovers and merged `refs`; a terminal Lead
+`emptyOutputs` / `loops` plus `session` handovers and merged `refs` (editing
+downstream nodes/edges while paused via sidebar sync or `canvas_patch` keeps
+completed upstream outputs and applies immediately on resume, whereas editing
+completed upstream nodes, entry `task`, global `refs`, preset, or deleting the
+waiting Lead resets to `idle`); a terminal Lead
 completes directly with `status: "done"` and `finalLead`. Once a run begins,
 loop bypass pills and member corner badges immediately track live retry/round
 progress from Round 1 (`↺ 0/N`, red `↺ Exhausted N/N` on circuit-break, retained
