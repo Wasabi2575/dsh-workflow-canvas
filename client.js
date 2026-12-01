@@ -181,11 +181,13 @@ window.__ModuleLoader__.load({
     const REASONING_FALLBACK = ['low', 'medium', 'high'];
 
     const LANG_KEY = STORAGE_PREFIX + 'lang';
+    const LANG_CHANGE_EVENT = 'dsh-wc-lang-changed';
+    const STARTER_COLLAPSED_KEY = STORAGE_PREFIX + 'starterCollapsed';
     const I18N = {
       zh: {
         addAgent: '+ 子代理', addLead: '+ Lead', addCond: '+ 条件', undo: '↶ 撤销', redo: '↷ 重做', sync: '↥ 同步',
         enabled: '● 已启用', disabled: '○ 已禁用', save: '☆ 保存',
-        presets: '☰ 预设', unsaved: '有未同步改动', synced: '已同步',
+        presets: '☰ 预设',
         pickModel: '选择模型', loadingModels: '加载中…', defaultEffort: '默认',
         leadThis: 'Lead（本对话）',
         tipSocketOut: '通用输入口（接收 prompt / structured / session / 条件分支）；拖出可断开最近一条连线',
@@ -249,22 +251,40 @@ window.__ModuleLoader__.load({
         linkCut: '已断开一条连线',
         tipToggle: '启用/禁用此画布（启用后我才能执行它）',
         clearShortcut: '清除快捷键',
-        helpBody: [
-          '1. 在入口 Lead 里写「本次任务」，这是整张图的总目标。',
-          '2. 点「+ 子代理 / + Lead / + 条件」加节点，从右侧输出口拖到另一个节点左侧输入口即可连线。',
-          '3. 输出口决定连线类型：prompt（灰，纯文本）、structured（蓝，JSON）、session（紫，复用上游会话）；条件节点支持多路分支，并可将分支连回上游（或多选节点右键「↺ 设为回环」）实现带反馈的受控重试（点 ↺ 徽章可调 1–10 次，超限自动交 Lead 熔断）。',
-          '4. 节点左侧为统一通用输入口，可直接接收任意颜色的连线；拖已连接的左口可断开最近一条连线。',
-          '5. 每个节点可设模型、推理强度、能力范围、备用模型、是否记忆；右上角「+ 参考」可挂载参考文件/规则清单（入口 Lead 为全局参考，其他节点为局部参考）；复杂任务/分工/条件可点 ⤢ 展开大框编辑。',
-          '6. 连好后点左上角「● 已启用」，可直接点入口节点「▶ 运行」或在对话说「跑一次」开跑；运行中或停在「⏸ 待拍板」时，点左上角或入口节点旁的「⏹ 终止」即可一键中止全部子代理并解除等待状态。',
-          '7. 遇到 Lead 节点会暂停，我做完再把结果交回去继续（或在对话里说「取消」即可结束流程）；暂停期间直接修改下游节点/提示词/连线并继续，会自动保留已完成上游缓存并按新下游执行。',
-          '8. 无有效入口路径的节点显示虚线并跳过；无出边统一用黄色框和虚线警示，合法终端仍可执行。',
-          '9. 右键单击节点 / 连线 / 空白处可弹出快捷菜单（含线上插点、设为回环、复制删除、新建节点等）；按住右键划过连线可切断（可在「⋯」开关）。',
-          '10. 点右上角「☰ 预设」可保存当前画布（连同横/竖排方向），多会话实时同步并支持点 ↻ 刷新；切换横/竖排会自动记住默认偏好供新会话沿用。',
-          '11. 你可以直接让我改画布：说「把那三个节点的分工改成…」，我会就地修改，不动你摆的位置。',
-          '12. session 线连到 Lead 时，我会在暂停那步拿到那个子代理的会话，可以继续追问它。',
-          '13. 按住鼠标中键（或空格 + 左键）拖动画布平移；点击子代理节点左下角状态可直达它的对话记录；运行后左下角「复盘」胶囊（或「⋯ → 📊 执行复盘」）可查看耗时、分支与回环记录并复制 Markdown（零额外 Token）。',
-          '14. 快捷键与历史：顶栏提供 ↶ 撤销 / ↷ 重做按钮（支持撤销节点移动与横竖排切换）；默认 Shift+A 新建，C 添加注释/框选分组（拖注释标题连带框内节点，按住 Alt 仅移注释框），Shift+D 复制，Delete 删除，Ctrl+Z / Ctrl+Shift+Z（Ctrl+Y）撤销重做，Esc 关闭弹窗（可在「⋯ → 快捷键设置」自定义）。',
-        ].join('\n'),
+        langAuto: '跟随 DSH',
+        presetSearchPh: '搜索预设或节点…',
+        presetNoMatch: '没有匹配的预设',
+        starterToggleTip: '点击折叠 / 展开内置示例模板',
+        helpTabStart: '快速上手',
+        helpTabNodes: '节点与连线',
+        helpTabTips: '快捷键与技巧',
+        helpStep1Title: '写清本次目标',
+        helpStep1Desc: '在入口 Lead 填写「本次任务」（也可留空，启用后直接在聊天里发任务）。',
+        helpStep2Title: '搭建流程',
+        helpStep2Desc: '从右上角「☰ 预设」套模板，或按 Shift+A 加节点，把右侧输出口拖到下一节点左侧入口连线。',
+        helpStep3Title: '启用并开跑',
+        helpStep3Desc: '点「● 已启用」后点入口「▶ 运行」（或对话说「跑一次」）。遇 Lead 暂停拍板时改下游可热生效，随时可点「⏹ 终止」。',
+        helpAiTip: '不想手画？直接在对话说「帮我搭一个 XXX 工作流」或「把某节点改成…」，AI 会自动生成或原地微调画布。',
+        helpNodesSec: '节点类型',
+        helpNodeAgent: '独立子会话，可分别配模型 / 推理 / 能力 / 备用模型 / 记忆 / + 参考',
+        helpNodeLead: '主对话直接执行：放中间暂停拍板（可续接 session 子会话），放末尾汇总交付',
+        helpNodeCond: '轻量只读裁判：支持「是/否」或「+ 分支」多路分流，分支连回上游即可形成 ↺ 受控重试回环',
+        helpLinksSec: '连线类型（由右侧输出口决定，左侧为统一入口）',
+        helpLinkPrompt: '灰 · prompt：传递纯文本结果',
+        helpLinkStruct: '蓝 · structured：传递结构化 JSON',
+        helpLinkSession: '紫 · session：复用上游子代理热会话',
+        helpTipAdd: '光标处新建节点',
+        helpTipSelectKey: '框选 / Shift',
+        helpTipSelect: '空白处左键拖框或 Shift 点选多个节点（可批量移动、套注释框或右键设回环）',
+        helpTipDupDel: '复制 / 删除选中节点',
+        helpTipComment: '加注释便签 / 给选中节点套分组框（拖标题连带框内节点，按 Alt 只移框）',
+        helpTipCutKey: '右键',
+        helpTipCut: '按住右键划过断连线；右键点节点/连线/空白开快捷菜单',
+        helpTipPan: '中键或 Space + 拖拽平移，滚轮缩放',
+        helpTipUndo: '撤销 / 重做（含移动与横竖排切换），Esc 关闭弹窗',
+        helpTipInspectKey: '状态 / 复盘',
+        helpTipInspect: '点子代理状态胶囊 ↗ 直达真实子对话；左下角复盘零 Token 查看耗时与分支',
+        helpOpenShortcuts: '⌨ 自定义快捷键…',
         openChat: '会话',
         tipOpenRun: '点击打开该子代理的对话记录',
         exportBtn: '⇧ 复制 JSON',
@@ -292,8 +312,6 @@ window.__ModuleLoader__.load({
         stopSent: '已发送终止指令',
         stopWaitingDone: '已结束等待拍板并终止流程',
         stopFailed: '终止请求失败',
-        refreshPresetsTip: '刷新预设列表',
-        presetsRefreshed: '预设列表已刷新',
         presetDirTB: '竖',
         presetDirLR: '横',
         runStarted: '已向当前会话发起画布执行',
@@ -324,7 +342,7 @@ window.__ModuleLoader__.load({
         ctxDelEdge: '删除连线',
         ctxInsertAgent: '在此插入子代理',
         ctxInsertCond: '在此插入条件节点',
-        ctxLangToggle: '界面语言',
+        ctxLangToggle: '界面语言 / Language',
         ctxMakeLoop: '↺ 设为回环',
         ctxMakeLoopAuto: '↺ 设为回环（自动补条件）',
         ctxEditLoop: '↺ 修改回环次数',
@@ -441,7 +459,7 @@ window.__ModuleLoader__.load({
       en: {
         addAgent: '+ Subagent', addLead: '+ Lead', addCond: '+ Condition', undo: '↶ Undo', redo: '↷ Redo', sync: '↥ Sync',
         enabled: '● ON', disabled: '○ OFF', save: '☆ Save',
-        presets: '☰ Presets', unsaved: 'Unsaved changes', synced: 'Synced',
+        presets: '☰ Presets',
         pickModel: 'Pick a model', loadingModels: 'Loading…', defaultEffort: 'default',
         leadThis: 'Lead (this chat)',
         tipSocketOut: 'Universal input (accepts prompt / structured / session / branch); drag away to detach latest link',
@@ -505,22 +523,40 @@ window.__ModuleLoader__.load({
         linkCut: 'Link cut',
         tipToggle: 'Enable or disable this canvas (I can only run it while enabled)',
         clearShortcut: 'Clear shortcut',
-        helpBody: [
-          '1. Write the overall task in the entry Lead node.',
-          '2. Add nodes with + Subagent / + Lead / + Condition, then drag from a right socket to a left socket.',
-          '3. Output sockets choose channel type: prompt (grey text), structured (blue JSON), session (purple warm session), or multi-way condition branches; wire a condition branch back upstream (or right-click selected nodes → ↺ Create loop) for bounded feedback retries (click the ↺ pill for 1–10 retries).',
-          '4. Every node has one universal left input that accepts any incoming wire; drag a connected input away to detach the latest wire.',
-          '5. Each node sets model, reasoning, capability scope, fallback model and memory; use top-right + Refs to attach reference files/rules (global on Entry Lead, local on other nodes); click ⤢ to expand a larger editor for long text.',
-          '6. Press ● ON, then click ▶ Run on the Entry Lead or ask in chat to start; while running or paused at a Lead gate, click ⏹ Stop beside ● ON (or on the Entry card) to abort all running subagents and clear the pause.',
-          '7. The run pauses at intermediate Lead nodes for your decision (reply to continue, or ask to cancel / click ⏹ Stop); editing downstream nodes/edges while paused keeps completed upstream outputs and applies immediately on resume.',
-          '8. Nodes without an active entry path are dashed and skipped. No out-link always uses a yellow badge and dashed warning border; legal terminal nodes can still run.',
-          '9. Right-click a node, wire, or blank canvas for context actions (insert on wire, create loop, duplicate/delete, add nodes); right-drag across a wire to cut it (toggle under ⋯).',
-          '10. Open ☰ Presets to save the current canvas (including horizontal/vertical direction) — presets sync live across open chats with a manual ↻ refresh button; toggling layout direction is remembered for new sessions.',
-          '11. You can ask me to edit the canvas; I patch it in place and keep your layout.',
-          '12. A session link into a Lead step hands me that child agent, so I can follow up with it.',
-          '13. Hold the middle mouse button (or Space + drag) to pan; click a subagent status badge at the bottom-left to open its chat; click the bottom-left Summary pill (or ⋯ → 📊 Run summary) for live timing, branch & retry breakdown and Markdown export (zero extra tokens).',
-          '14. History & shortcuts: toolbar ↶ Undo / ↷ Redo buttons undo structural edits, node drags, and layout flips; Shift+A adds at cursor, C adds a comment / groups selected nodes (drag header to move nodes inside, hold Alt for box only), Shift+D duplicates, Delete removes, Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) undo/redo, Esc closes popups (customizable under ⋯ → Shortcuts).',
-        ].join('\n'),
+        langAuto: 'Auto',
+        presetSearchPh: 'Search presets or nodes…',
+        presetNoMatch: 'No matching presets',
+        starterToggleTip: 'Click to collapse / expand starter templates',
+        helpTabStart: 'Quick Start',
+        helpTabNodes: 'Nodes & Links',
+        helpTabTips: 'Shortcuts & Tips',
+        helpStep1Title: 'Set the goal',
+        helpStep1Desc: 'Write the overall Task in the Entry Lead (or leave it blank and send your prompt in chat).',
+        helpStep2Title: 'Build the flow',
+        helpStep2Desc: 'Pick a template under ☰ Presets, or press Shift+A to add nodes and drag right sockets to left inputs.',
+        helpStep3Title: 'Enable & run',
+        helpStep3Desc: 'Toggle ● ON, then click ▶ Run (or ask in chat). At Lead pauses you can hot-edit downstream nodes; click ⏹ Stop anytime.',
+        helpAiTip: 'Prefer not to draw? Just tell chat "build a workflow for …" or "update these nodes…" — AI generates or patches in place.',
+        helpNodesSec: 'Node types',
+        helpNodeAgent: 'Isolated child session with per-node model, reasoning, scope, fallback, memory & + Refs',
+        helpNodeLead: 'Runs in main chat: pauses mid-flow for sign-off (can follow up session links) or summarizes at the end',
+        helpNodeCond: 'Read-only branch judge (Yes/No or + Case switch); wire a branch back upstream for ↺ bounded retry loops',
+        helpLinksSec: 'Link types (set by right output socket; left is universal input)',
+        helpLinkPrompt: 'Grey · prompt: plain-text output',
+        helpLinkStruct: 'Blue · structured: JSON object',
+        helpLinkSession: 'Purple · session: continue upstream warm session',
+        helpTipAdd: 'Add a node at cursor',
+        helpTipSelectKey: 'Box / Shift',
+        helpTipSelect: 'Drag on blank canvas or Shift-click to multi-select nodes (move, group, or loop together)',
+        helpTipDupDel: 'Duplicate / delete selected nodes',
+        helpTipComment: 'Add note or group selected nodes (drag header moves group; hold Alt for box only)',
+        helpTipCutKey: 'R-Click',
+        helpTipCut: 'Right-drag across a wire to cut; right-click node/wire/canvas for menu',
+        helpTipPan: 'Middle-drag or Space + drag to pan; scroll wheel to zoom',
+        helpTipUndo: 'Undo / redo (including drags & layout flips); Esc closes popups',
+        helpTipInspectKey: 'Chat / Stats',
+        helpTipInspect: 'Click a subagent badge ↗ to open its chat; bottom-left Summary shows zero-token timings',
+        helpOpenShortcuts: '⌨ Customize shortcuts…',
         openChat: 'Chat',
         tipOpenRun: 'Click to open this subagent conversation',
         exportBtn: '⇧ Copy JSON',
@@ -548,8 +584,6 @@ window.__ModuleLoader__.load({
         stopSent: 'Stop signal sent',
         stopWaitingDone: 'Cancelled awaiting Lead gate',
         stopFailed: 'Failed to stop workflow',
-        refreshPresetsTip: 'Refresh presets',
-        presetsRefreshed: 'Presets refreshed',
         presetDirTB: 'V',
         presetDirLR: 'H',
         runStarted: 'Workflow run queued in this chat',
@@ -580,7 +614,7 @@ window.__ModuleLoader__.load({
         ctxDelEdge: 'Delete link',
         ctxInsertAgent: 'Insert Subagent here',
         ctxInsertCond: 'Insert Condition here',
-        ctxLangToggle: 'Language',
+        ctxLangToggle: 'Language / 语言',
         ctxMakeLoop: '↺ Create loop',
         ctxMakeLoopAuto: '↺ Create loop (+ Condition)',
         ctxEditLoop: '↺ Edit loop retries',
@@ -701,13 +735,87 @@ window.__ModuleLoader__.load({
       return loadLang() === 'en' ? en : zh;
     }
 
-    function loadLang() {
+    function mapLocaleToCanvasLang(raw) {
+      const s = typeof raw === 'string' ? raw.trim() : '';
+      if (!s) return '';
+      return /^zh(?:-|$)/i.test(s) ? 'zh' : 'en';
+    }
+
+    function loadSavedLang() {
       try {
         const v = window.localStorage.getItem(LANG_KEY);
-        return v === 'en' ? 'en' : 'zh';
+        return (v === 'en' || v === 'zh') ? v : '';
       } catch (_e) {
-        return 'zh';
+        return '';
       }
+    }
+
+    function readHostLocaleLang(ctxObj) {
+      // 1) DSH `@deepseek-ai/dsh-client-locale` via optional `ctx.get('locale')` (no hard inject).
+      try {
+        const target = ctxObj || hostCtx;
+        if (target && typeof target.get === 'function') {
+          const localeSvc = target.get('locale');
+          const snap = localeSvc && typeof localeSvc.getSnapshot === 'function'
+            ? localeSvc.getSnapshot()
+            : (localeSvc && typeof localeSvc.getLocale === 'function' ? localeSvc.getLocale() : null);
+          const mapped = mapLocaleToCanvasLang(snap && snap.active);
+          if (mapped) return mapped;
+        }
+      } catch (_e) { /* locale service unavailable */ }
+      // 2) Fallback: DOM `<html lang="...">` synced by DSH locale plugin.
+      try {
+        const docLang = typeof document !== 'undefined' && document.documentElement
+          ? document.documentElement.lang
+          : '';
+        const mapped = mapLocaleToCanvasLang(docLang);
+        if (mapped) return mapped;
+      } catch (_e) { /* ignore */ }
+      // 3) Fallback: browser/Electron `navigator.language`.
+      try {
+        const navLang = typeof navigator !== 'undefined'
+          ? (navigator.language || (Array.isArray(navigator.languages) ? navigator.languages[0] : ''))
+          : '';
+        const mapped = mapLocaleToCanvasLang(navLang);
+        if (mapped) return mapped;
+      } catch (_e) { /* ignore */ }
+      return 'zh';
+    }
+
+    function loadLang(ctxObj) {
+      return loadSavedLang() || readHostLocaleLang(ctxObj);
+    }
+
+    function loadStarterCollapsed() {
+      try {
+        return window.localStorage.getItem(STARTER_COLLAPSED_KEY) === '1';
+      } catch (_e) {
+        return false;
+      }
+    }
+
+    function saveStarterCollapsed(collapsed) {
+      try {
+        window.localStorage.setItem(STARTER_COLLAPSED_KEY, collapsed ? '1' : '0');
+      } catch (_e) { /* ignore */ }
+    }
+
+    function filterPresetEntries(names, presetsMap, templates, query) {
+      const q = String(query || '').trim().toLowerCase();
+      if (!q) return { matchedNames: names || [], matchedTemplates: templates || [] };
+      const matchedNames = (names || []).filter((name) => {
+        if (String(name).toLowerCase().includes(q)) return true;
+        const item = presetsMap && presetsMap[name];
+        const list = item && Array.isArray(item.nodes) ? item.nodes : [];
+        return list.some((n) => n && String(n.label || '').toLowerCase().includes(q));
+      });
+      const matchedTemplates = (templates || []).filter((tpl) => {
+        if (!tpl) return false;
+        if (String(tpl.name || '').toLowerCase().includes(q) || String(tpl.id || '').toLowerCase().includes(q)) return true;
+        const list = Array.isArray(tpl.nodes) ? tpl.nodes : [];
+        return list.some((n) => n && String(n.label || '').toLowerCase().includes(q));
+      });
+      return { matchedNames, matchedTemplates };
     }
 
     const C = {
@@ -731,15 +839,17 @@ window.__ModuleLoader__.load({
       },
       toolbar: {
         display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px',
-        padding: '6px 8px', borderBottom: '1px solid ' + C.border, flex: '0 0 auto',
+        padding: '5px 8px', minHeight: '38px', boxSizing: 'border-box',
+        borderBottom: '1px solid ' + C.border, flex: '0 0 auto',
       },
       btn: {
-        padding: '4px 8px', borderRadius: '6px', border: '1px solid ' + C.border,
-        background: C.raised, color: C.text, fontSize: '11px', cursor: 'pointer', whiteSpace: 'nowrap',
+        padding: '3px 8px', borderRadius: '6px', border: '1px solid ' + C.border,
+        background: C.raised, color: C.text, fontSize: '11px', lineHeight: '16px',
+        cursor: 'pointer', whiteSpace: 'nowrap',
       },
       btnDirty: {
-        padding: '4px 8px', borderRadius: '6px', border: '1px solid ' + C.accent,
-        background: C.raised, color: C.accent, fontSize: '11px', fontWeight: 600,
+        padding: '3px 8px', borderRadius: '6px', border: '1px solid ' + C.accent,
+        background: C.raised, color: C.accent, fontSize: '11px', lineHeight: '16px', fontWeight: 600,
         cursor: 'pointer', whiteSpace: 'nowrap',
       },
       toolSep: {
@@ -747,22 +857,28 @@ window.__ModuleLoader__.load({
         flex: '0 0 auto', margin: '0 2px',
       },
       status: {
-        fontSize: '11px', color: C.dim,
-        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '160px',
+        fontSize: '11px', lineHeight: '15px', color: C.text,
+        padding: '4px 10px', borderRadius: '999px',
+        background: C.elevated, border: '1px solid ' + C.border,
+        boxShadow: '0 4px 14px rgba(0,0,0,0.22)',
+        pointerEvents: 'none', whiteSpace: 'normal', maxWidth: '100%',
       },
       floatTopLeft: {
-        position: 'absolute', top: '10px', left: '10px', zIndex: 30,
-        display: 'inline-flex', alignItems: 'center', gap: '6px',
+        position: 'absolute', top: '10px', left: '10px', right: '10px', zIndex: 30,
+        display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px',
+        pointerEvents: 'none',
       },
       floatOn: {
-        padding: '5px 10px', borderRadius: '999px', border: '1px solid ' + C.accent,
+        padding: '5px 10px', minWidth: '58px', boxSizing: 'border-box', justifyContent: 'center',
+        borderRadius: '999px', border: '1px solid ' + C.accent,
         background: C.elevated, color: C.accent, fontSize: '11px', fontWeight: 600,
-        cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,0.35)',
+        cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,0.35)', pointerEvents: 'auto',
       },
       floatOff: {
-        padding: '5px 10px', borderRadius: '999px', border: '1px solid ' + C.border,
+        padding: '5px 10px', minWidth: '58px', boxSizing: 'border-box', justifyContent: 'center',
+        borderRadius: '999px', border: '1px solid ' + C.border,
         background: C.elevated, color: C.dim, fontSize: '11px', fontWeight: 600,
-        cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,0.35)',
+        cursor: 'pointer', boxShadow: '0 4px 14px rgba(0,0,0,0.35)', pointerEvents: 'auto',
       },
       floatStop: {
         padding: '5px 10px', borderRadius: '999px', border: '1px solid rgba(229,83,75,0.75)',
@@ -864,13 +980,15 @@ window.__ModuleLoader__.load({
       },
       moreBar: { position: 'relative', flex: '0 0 auto' },
       moreMenu: {
-        position: 'absolute', right: 0, top: '100%', marginTop: '4px', minWidth: '190px',
+        position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: '238px', boxSizing: 'border-box',
         background: C.elevated, color: C.text, border: '1px solid ' + C.border, borderRadius: '6px',
         zIndex: 80, padding: '4px', boxShadow: '0 10px 26px rgba(0,0,0,0.28)',
       },
       moreRow: {
-        padding: '5px 8px', borderRadius: '4px', fontSize: '11px', cursor: 'pointer',
-        whiteSpace: 'nowrap', color: C.text,
+        height: '26px', lineHeight: '16px', boxSizing: 'border-box',
+        display: 'flex', alignItems: 'center', padding: '0 8px', borderRadius: '4px',
+        fontSize: '11px', cursor: 'pointer', whiteSpace: 'nowrap', color: C.text,
+        overflow: 'hidden', textOverflow: 'ellipsis',
       },
       addMenu: {
         position: 'absolute', minWidth: '164px',
@@ -897,22 +1015,47 @@ window.__ModuleLoader__.load({
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '12px',
       },
       helpCard: {
-        width: '100%', maxWidth: '420px', maxHeight: '100%', overflow: 'auto',
-        background: C.elevated, color: C.text, border: '1px solid ' + C.border, borderRadius: '8px',
-        boxShadow: '0 16px 40px rgba(0,0,0,0.32)', padding: '12px',
+        width: '100%', maxWidth: '500px', maxHeight: '100%', overflow: 'auto',
+        background: C.elevated, color: C.text, border: '1px solid ' + C.border, borderRadius: '10px',
+        boxShadow: '0 16px 40px rgba(0,0,0,0.32)', padding: '16px',
       },
-      helpHead: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' },
-      helpTitle: { flex: '1 1 auto', fontSize: '13px', fontWeight: 600, color: C.text },
-      helpBody: { fontSize: '11px', lineHeight: '17px', color: C.dim },
-      helpLine: { whiteSpace: 'pre-wrap' },
+      helpHead: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' },
+      helpTitle: { flex: '1 1 auto', fontSize: '15px', fontWeight: 600, color: C.text },
+      helpBody: { fontSize: '12.5px', lineHeight: '19px', color: C.dim, display: 'flex', flexDirection: 'column', gap: '9px' },
+      helpTabs: {
+        display: 'flex', gap: '4px', marginBottom: '12px', padding: '3px',
+        borderRadius: '7px', background: C.raised, border: '1px solid ' + C.border,
+      },
+      helpTab: {
+        flex: '1 1 0', padding: '6px 8px', borderRadius: '5px', border: 'none',
+        background: 'transparent', color: C.dim, fontSize: '12.5px', fontWeight: 500,
+        cursor: 'pointer', whiteSpace: 'nowrap',
+      },
+      helpTabActive: {
+        background: C.elevated, color: C.text, fontWeight: 600,
+        boxShadow: '0 1px 3px rgba(0,0,0,0.16)',
+      },
+      helpStepCard: {
+        padding: '9px 11px',
+        borderRadius: '7px', background: C.raised, border: '1px solid ' + C.border,
+      },
+      helpCallout: {
+        padding: '9px 11px', borderRadius: '7px', fontSize: '12.5px', lineHeight: '19px',
+        background: 'rgba(47,129,247,0.10)', border: '1px solid rgba(47,129,247,0.28)', color: C.text,
+      },
+      helpSecTitle: { fontSize: '12.5px', fontWeight: 600, color: C.text, marginBottom: '2px' },
+      helpRow: {
+        display: 'flex', alignItems: 'flex-start', gap: '10px', padding: '7px 9px',
+        borderRadius: '6px', background: C.raised, border: '1px solid ' + C.border,
+      },
       shortcutRow: {
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px',
-        padding: '6px 2px', borderBottom: '1px solid ' + C.border, fontSize: '11px', color: C.text,
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px',
+        padding: '8px 4px', borderBottom: '1px solid ' + C.border, fontSize: '12.5px', color: C.text,
       },
       shortcutKeyBtn: {
-        minWidth: '88px', padding: '3px 8px', borderRadius: '5px',
+        minWidth: '98px', padding: '4px 10px', borderRadius: '5px',
         border: '1px solid ' + C.border, background: C.base, color: C.text,
-        fontSize: '11px', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: '12px', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         cursor: 'pointer', textAlign: 'center', outline: 'none', whiteSpace: 'nowrap',
       },
       shortcutKeyRec: {
@@ -923,7 +1066,7 @@ window.__ModuleLoader__.load({
         gap: '6px', position: 'relative', flex: '0 0 auto',
       },
       presetMenu: {
-        position: 'absolute', right: 0, top: '100%', marginTop: '4px', minWidth: '236px',
+        position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: '272px', boxSizing: 'border-box',
         maxHeight: '320px', overflowY: 'auto', background: C.elevated, color: C.text,
         border: '1px solid ' + C.border, borderRadius: '6px', zIndex: 60, padding: '6px',
         boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
@@ -3218,31 +3361,31 @@ window.__ModuleLoader__.load({
       return [
         {
           id: 'tpl-swe',
-          name: en ? 'SWE Delivery: Scan → Sign-Off → Build → Review' : '软件工程：摸底 → 拍板 → 并行实现 → 独立审查',
+          name: en ? 'SWE: Scan → Build → Review' : '软件工程：摸底 → 实现 → 审查',
           nodes: layoutGraph(sweNodes, sweEdges, direction),
           edges: sweEdges,
         },
         {
           id: 'tpl-prd',
-          name: en ? 'PRD Research → Decide → Build → Review' : 'PRD 调研 → 拍板 → 并行产出 → 终审',
+          name: en ? 'PRD: Research → Build → Ship' : 'PRD：调研 → 拍板 → 产出',
           nodes: layoutGraph(prdNodes, prdEdges, direction),
           edges: prdEdges,
         },
         {
           id: 'tpl-ab',
-          name: en ? 'Parallel Options → Decide → Execute → Review' : '并行方案对比 → 拍板 → 执行 → 验收',
+          name: en ? 'Options: Compare → Pick → Run' : '方案对比：并行 → 拍板 → 执行',
           nodes: layoutGraph(abNodes, abEdges, direction),
           edges: abEdges,
         },
         {
           id: 'tpl-cond',
-          name: en ? 'Conditional: Run → Pass/Fail Branch → Review' : '条件分支：执行 → 判断分流 → 终审',
+          name: en ? 'Branch: Run → Gate → Review' : '条件分支：执行 → 分流 → 终审',
           nodes: layoutGraph(condNodes, condEdges, direction),
           edges: condEdges,
         },
         {
           id: 'tpl-loop',
-          name: en ? 'Full Showcase: Parallel → Gate → Loop ↺ Fix → Ship' : '全功能回环：并行摸底 → 拍板 → 实现 ↺ 门禁 → 终审',
+          name: en ? 'Loop: Scan → Build ↺ Gate' : '回环修复：摸底 → 实现 ↺ 门禁',
           nodes: loopLaid,
           edges: loopEdges,
         },
@@ -3814,6 +3957,9 @@ window.__ModuleLoader__.load({
       const [menuAlign, setMenuAlign] = useState('right');
       const [presetAlign, setPresetAlign] = useState('right');
       const [helpOpen, setHelpOpen] = useState(false);
+      const [helpTab, setHelpTab] = useState('start');
+      const [presetSearch, setPresetSearch] = useState('');
+      const [starterCollapsed, setStarterCollapsed] = useState(loadStarterCollapsed);
       const [summaryOpen, setSummaryOpen] = useState(false);
       const [summaryNow, setSummaryNow] = useState(() => Date.now());
       const clientRunTimingRef = useRef({ startedAt: null, endedAt: null, prevStatus: '', runAt: null });
@@ -3890,10 +4036,9 @@ window.__ModuleLoader__.load({
       const [presetOpen, setPresetOpen] = useState(null);
       const [presetName, setPresetName] = useState('');
 
-      const refreshPresets = (announce) => {
+      const refreshPresets = () => {
         const latest = loadPresets();
         setPresets(latest);
-        if (announce) flash(t('presetsRefreshed'));
         return latest;
       };
 
@@ -3926,12 +4071,59 @@ window.__ModuleLoader__.load({
           }
         };
       }, [sessionId]);
-      const [lang, setLang] = useState(loadLang);
+      const [langPref, setLangPref] = useState(loadSavedLang);
+      const [lang, setLang] = useState(() => loadLang());
+      useEffect(() => {
+        const syncLang = () => {
+          const saved = loadSavedLang();
+          setLangPref(saved);
+          setLang(saved || readHostLocaleLang());
+        };
+        const onStorage = (e) => {
+          if (!e || e.key === LANG_KEY || e.key === null) syncLang();
+        };
+        let dispose;
+        if (hostCtx && typeof hostCtx.on === 'function') {
+          try {
+            dispose = hostCtx.on('locale/change', (snapshot) => {
+              if (loadSavedLang()) return;
+              const mapped = mapLocaleToCanvasLang(snapshot && snapshot.active);
+              if (mapped) setLang(mapped);
+            });
+          } catch (_e) { dispose = undefined; }
+        }
+        // Re-check once after subscribing so any locale change between initial render and mount is not missed.
+        syncLang();
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener(LANG_CHANGE_EVENT, syncLang);
+          window.addEventListener('storage', onStorage);
+        }
+        return () => {
+          if (typeof dispose === 'function') { try { dispose(); } catch (_e) { /* ignore */ } }
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener(LANG_CHANGE_EVENT, syncLang);
+            window.removeEventListener('storage', onStorage);
+          }
+        };
+      }, []);
       const t = (key) => (I18N[lang] && I18N[lang][key]) || I18N.zh[key] || key;
       const toggleLang = () => {
-        const next = lang === 'zh' ? 'en' : 'zh';
-        setLang(next);
-        try { window.localStorage.setItem(LANG_KEY, next); } catch (_e) { /* ignore */ }
+        // 3-state cycle: Auto (follow DSH) -> zh -> en -> Auto
+        const nextPref = langPref === '' ? 'zh' : (langPref === 'zh' ? 'en' : '');
+        setLangPref(nextPref);
+        try {
+          if (nextPref) window.localStorage.setItem(LANG_KEY, nextPref);
+          else window.localStorage.removeItem(LANG_KEY);
+        } catch (_e) { /* ignore */ }
+        setLang(nextPref || readHostLocaleLang());
+        try {
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+            const ev = typeof CustomEvent === 'function'
+              ? new CustomEvent(LANG_CHANGE_EVENT)
+              : { type: LANG_CHANGE_EVENT };
+            window.dispatchEvent(ev);
+          }
+        } catch (_e) { /* ignore */ }
       };
       const nodesRef = useRef(nodes);
       nodesRef.current = nodes;
@@ -7657,24 +7849,21 @@ window.__ModuleLoader__.load({
           syncNote ? h('span', { style: S.syncNote, title: syncNote }, syncNote) : null,
           h('div', { style: S.presetBar },
             (() => {
-              const feedback = status || (enabled ? (dirty ? t('unsaved') : t('synced')) : '');
-              return feedback ? h('span', { style: S.status, title: feedback }, feedback) : null;
-            })(),
-            (() => {
               const names = Object.keys(presets);
               return h('button', {
                 style: S.btn,
                 onClick: (e) => {
                   const next = presetOpen === 'menu' ? null : 'menu';
                   if (next) {
-                    refreshPresets(false);
+                    refreshPresets();
+                    setPresetSearch('');
                     setMenuOpen(false);
                     setCtxMenu(null);
                     setLoopEditEdgeId(null);
                     setOpenModelFor(null);
                     const rootRect = rootElRef.current && rootElRef.current.getBoundingClientRect();
                     const btnRect = e.currentTarget && e.currentTarget.getBoundingClientRect();
-                    setPresetAlign(dropdownAlign(btnRect, rootRect, 248));
+                    setPresetAlign(dropdownAlign(btnRect, rootRect, 272));
                   }
                   setPresetOpen(next);
                 },
@@ -7685,6 +7874,11 @@ window.__ModuleLoader__.load({
             presetOpen === 'menu' && (() => {
               const names = Object.keys(presets);
               const templates = builtinTemplates(lang, direction);
+              const showSearch = names.length >= 4;
+              const activeQuery = showSearch ? presetSearch : '';
+              const hasSearch = Boolean(activeQuery.trim());
+              const { matchedNames, matchedTemplates } = filterPresetEntries(names, presets, templates, activeQuery);
+              const showTemplates = hasSearch || !starterCollapsed;
               return h('div', {
                 style: {
                   ...S.presetMenu,
@@ -7721,25 +7915,25 @@ window.__ModuleLoader__.load({
                   onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; },
                   onClick: () => clearCanvas(),
                 }, h('span', { style: S.presetRowText }, t('newBlankCanvas'))),
-                h('div', {
-                  style: { ...S.menuHead, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' },
-                },
-                  h('span', null, t('myPresets')),
-                  h('button', {
+                showSearch && h('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', padding: '2px 4px 6px' } },
+                  h('input', {
+                    style: { ...S.presetInput, fontSize: '11px', padding: '3px 6px' },
+                    value: presetSearch,
+                    placeholder: t('presetSearchPh'),
+                    onMouseDown: (e) => e.stopPropagation(),
+                    onChange: (e) => setPresetSearch(e.target.value),
+                  }),
+                  hasSearch && h('button', {
                     type: 'button',
-                    title: t('refreshPresetsTip'),
-                    style: {
-                      padding: '0 4px', borderRadius: '4px', border: '1px solid ' + C.border,
-                      background: 'transparent', color: C.dim, fontSize: '10px', lineHeight: '14px',
-                      cursor: 'pointer', flex: '0 0 auto',
-                    },
-                    onMouseEnter: (e) => { e.currentTarget.style.color = C.text; e.currentTarget.style.borderColor = C.accent; },
-                    onMouseLeave: (e) => { e.currentTarget.style.color = C.dim; e.currentTarget.style.borderColor = C.border; },
-                    onClick: (e) => { e.stopPropagation(); refreshPresets(true); },
-                  }, '↻'),
+                    style: { ...S.presetDel, opacity: 0.75, padding: '0 4px' },
+                    onClick: () => setPresetSearch(''),
+                  }, '×'),
                 ),
-                names.length
-                  ? names.map((name) => {
+                h('div', { style: S.menuHead },
+                  t('myPresets') + (names.length ? ' (' + matchedNames.length + (hasSearch ? '/' + names.length : '') + ')' : ''),
+                ),
+                matchedNames.length
+                  ? matchedNames.map((name) => {
                       const pItem = presets[name];
                       const pDir = pItem && (pItem.direction === 'tb' || pItem.direction === 'lr') ? pItem.direction : '';
                       return h('div', {
@@ -7760,15 +7954,29 @@ window.__ModuleLoader__.load({
                         h('button', { style: S.presetDel, type: 'button', title: t('del'), onClick: () => deletePreset(name) }, '×'),
                       );
                     })
-                  : h('div', { style: S.presetEmpty }, t('presetEmpty')),
-                h('div', { style: S.menuHead }, t('builtinTemplates')),
-                templates.map((tpl) => h('div', {
-                  key: tpl.id,
-                  style: S.presetRow,
-                  onMouseEnter: (e) => { e.currentTarget.style.background = C.hover; },
-                  onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; },
-                  onClick: () => applyTemplate(tpl),
-                }, h('span', { style: S.presetRowText, title: tpl.name }, tpl.name))),
+                  : h('div', { style: S.presetEmpty }, hasSearch ? t('presetNoMatch') : t('presetEmpty')),
+                h('div', {
+                  style: { ...S.menuHead, display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: hasSearch ? 'default' : 'pointer', userSelect: 'none' },
+                  title: hasSearch ? undefined : t('starterToggleTip'),
+                  onClick: () => {
+                    if (hasSearch) return;
+                    const nextCollapsed = !starterCollapsed;
+                    setStarterCollapsed(nextCollapsed);
+                    saveStarterCollapsed(nextCollapsed);
+                  },
+                },
+                  h('span', null, t('builtinTemplates') + ' (' + matchedTemplates.length + ')'),
+                  h('span', { style: S.caret }, '▾'),
+                ),
+                showTemplates && (matchedTemplates.length
+                  ? matchedTemplates.map((tpl) => h('div', {
+                      key: tpl.id,
+                      style: S.presetRow,
+                      onMouseEnter: (e) => { e.currentTarget.style.background = C.hover; },
+                      onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; },
+                      onClick: () => applyTemplate(tpl),
+                    }, h('span', { style: S.presetRowText, title: tpl.name }, tpl.name)))
+                  : h('div', { style: S.presetEmpty }, t('presetNoMatch'))),
               );
             })(),
             h('div', { style: S.moreBar },
@@ -7786,7 +7994,7 @@ window.__ModuleLoader__.load({
                     setOpenModelFor(null);
                     const rootRect = rootElRef.current && rootElRef.current.getBoundingClientRect();
                     const btnRect = e.currentTarget && e.currentTarget.getBoundingClientRect();
-                    setMenuAlign(dropdownAlign(btnRect, rootRect, 204));
+                    setMenuAlign(dropdownAlign(btnRect, rootRect, 238));
                   }
                   setMenuOpen(next);
                 },
@@ -7898,7 +8106,7 @@ window.__ModuleLoader__.load({
                   onMouseEnter: (e) => { e.currentTarget.style.background = C.hover; },
                   onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; },
                   onClick: () => { toggleLang(); },
-                }, t('ctxLangToggle') + t('sep') + (lang === 'zh' ? '中文' : 'EN')),
+                }, t('ctxLangToggle') + t('sep') + (langPref === 'zh' ? '中文' : (langPref === 'en' ? 'EN' : t('langAuto') + ' (' + (lang === 'zh' ? '中文' : 'EN') + ')'))),
                 h('div', {
                   style: S.moreRow,
                   onMouseEnter: (e) => { e.currentTarget.style.background = C.hover; },
@@ -7930,7 +8138,74 @@ window.__ModuleLoader__.load({
               h('span', { style: S.helpTitle }, t('helpTitle')),
               h('button', { style: S.btn, type: 'button', onClick: () => setHelpOpen(false) }, t('close')),
             ),
-            h('div', { style: S.helpBody }, t('helpBody').split('\n').map((line, i) => h('div', { key: i, style: S.helpLine }, line))),
+            h('div', { style: S.helpTabs },
+              [
+                ['start', '🚀 ' + t('helpTabStart')],
+                ['nodes', '🔗 ' + t('helpTabNodes')],
+                ['tips', '⌨ ' + t('helpTabTips')],
+              ].map(([id, label]) => h('button', {
+                key: id,
+                type: 'button',
+                style: helpTab === id ? { ...S.helpTab, ...S.helpTabActive } : S.helpTab,
+                onClick: () => setHelpTab(id),
+              }, label)),
+            ),
+            helpTab === 'start' && h('div', { style: S.helpBody },
+              [
+                ['1', t('helpStep1Title'), t('helpStep1Desc')],
+                ['2', t('helpStep2Title'), t('helpStep2Desc')],
+                ['3', t('helpStep3Title'), t('helpStep3Desc')],
+              ].map(([num, title, desc]) => h('div', { key: num, style: S.helpStepCard },
+                h('div', { style: { fontWeight: 600, color: C.text, marginBottom: '3px' } }, num + '. ' + title),
+                h('div', null, desc),
+              )),
+              h('div', { style: S.helpCallout }, '💡 ' + t('helpAiTip')),
+            ),
+            helpTab === 'nodes' && h('div', { style: S.helpBody },
+              h('div', { style: S.helpSecTitle }, t('helpNodesSec')),
+              [
+                ['#3fb950', t('kindAgent'), t('helpNodeAgent')],
+                ['#2f81f7', 'Lead', t('helpNodeLead')],
+                ['#d29922', t('kindCondition'), t('helpNodeCond')],
+              ].map(([dot, name, desc]) => h('div', { key: name, style: S.helpRow },
+                h('span', { style: { width: '8px', height: '8px', borderRadius: '999px', background: dot, flex: '0 0 auto', marginTop: '4px' } }),
+                h('div', { style: { flex: '1 1 auto', minWidth: 0 } },
+                  h('b', { style: { color: C.text } }, name + t('sep')),
+                  desc,
+                ),
+              )),
+              h('div', { style: { ...S.helpSecTitle, marginTop: '4px' } }, t('helpLinksSec')),
+              [
+                ['#8b949e', t('helpLinkPrompt')],
+                ['#2f81f7', t('helpLinkStruct')],
+                ['#a371f7', t('helpLinkSession')],
+              ].map(([dot, desc]) => h('div', { key: desc, style: S.helpRow },
+                h('span', { style: { width: '8px', height: '8px', borderRadius: '999px', background: dot, flex: '0 0 auto', marginTop: '4px' } }),
+                h('span', null, desc),
+              )),
+            ),
+            helpTab === 'tips' && h('div', { style: S.helpBody },
+              [
+                ['Shift+A', t('helpTipAdd')],
+                [t('helpTipSelectKey'), t('helpTipSelect')],
+                ['Shift+D / Del', t('helpTipDupDel')],
+                ['C', t('helpTipComment')],
+                [t('helpTipCutKey'), t('helpTipCut')],
+                ['Space', t('helpTipPan')],
+                ['Ctrl+Z', t('helpTipUndo')],
+                [t('helpTipInspectKey'), t('helpTipInspect')],
+              ].map(([k, desc]) => h('div', { key: k, style: S.helpRow },
+                h('span', { style: { ...S.shortcutKeyBtn, minWidth: '88px', padding: '2px 7px', fontSize: '11.5px', cursor: 'default' } }, k),
+                h('span', { style: { flex: '1 1 auto', minWidth: 0 } }, desc),
+              )),
+              h('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: '2px' } },
+                h('button', {
+                  type: 'button',
+                  style: S.btn,
+                  onClick: () => { setHelpOpen(false); setRecordingAction(null); setShortcutsOpen(true); },
+                }, t('helpOpenShortcuts')),
+              ),
+            ),
           ),
         ),
         summaryOpen && (() => {
@@ -8125,7 +8400,7 @@ window.__ModuleLoader__.load({
               }
             },
           },
-            h('div', { style: { ...S.helpCard, maxWidth: '360px' } },
+            h('div', { style: { ...S.helpCard, maxWidth: '440px' } },
               h('div', { style: S.helpHead },
                 h('span', { style: S.helpTitle }, t('shortcutsTitle')),
                 h('button', {
@@ -8224,11 +8499,13 @@ window.__ModuleLoader__.load({
               style: stopBtn.active
                 ? {
                     ...S.floatStop,
+                    pointerEvents: 'auto',
                     opacity: stopBtn.disabled ? 0.6 : 1,
                     cursor: stopBtn.disabled ? 'not-allowed' : 'pointer',
                   }
                 : {
                     ...S.floatStop,
+                    pointerEvents: 'auto',
                     border: '1px solid ' + C.border,
                     color: C.dim,
                     opacity: 0.55,
@@ -8239,6 +8516,10 @@ window.__ModuleLoader__.load({
               onMouseLeave: (e) => { e.currentTarget.style.background = C.elevated; },
               onClick: () => { if (stopBtn.active && !stopBtn.disabled) stopWorkflow(); },
             }, stopBtn.label),
+            status && h('span', {
+              style: S.status,
+              title: status,
+            }, status),
           ),
           addMenu && (() => {
             const lf = addMenu.linkFrom || null;
@@ -9539,7 +9820,7 @@ window.__ModuleLoader__.load({
           try { console.error('[workflow-canvas] apply failed', error); } catch (_e) { /* ignore */ }
         }
       },
-      __test: { I18N, S, canvasActivityKey, WorkflowCanvas, isDockElementHidden, sanitizeSessionFileBaseUI, extractCanvasJsonFromText, findNearestInputSnap, topoOrder, wouldCycle, classifyCanvasNodes, nodeActivityStyle, soloLeadNodeIds, layoutGraph, builtinTemplates, deadEndNodeIds, nextEffectLevel, nextMaxParallel, dropdownAlign, zoomAroundPoint, scrubZoom, applyPanStep, normalizeDirection, loadDefaultDirection, saveDefaultDirection, loadPresets, savePresets, buildPlan, loadDoc, saveDoc, pruneSessionStorage, storageKey, socketCenterY, nodeHeight, conditionBranchesForUI, distanceToEdge, edgeCurve, compatibleTargetsForWire, conditionVerdictSummary, entryRunButtonState, stopButtonState, deriveLeadStatuses, loopProgressDisplay, formatDurationMs, buildRunSummaryView, formatRunSummaryMarkdown, outputSocketX, inputSocketPos, outputSocketPos, normalizeRefsUI, edgeKeyUI, COMMENT_COLORS, COMMENT_FONT_SIZES, normalizeCommentsUI, nodesInsideComment, boundsForNodes, refitCommentsAfterLayout, commentHeaderScale, resizeCommentBox, mergeCommentsForDoc, clampMenuPos, cloneSelection, nextSelectionOnNodeClick, DEFAULT_SHORTCUTS, normalizeShortcut, formatShortcutFromEvent, matchesShortcut, applyShortcutBinding, normalizeMaxIterationsUI, loopMemberIdsUI, loopGroupsForUI, pruneInvalidLoopEdges, canLinkAsLoop, analyzeLoopSelection, loopEdgeArc },
+      __test: { I18N, S, canvasActivityKey, WorkflowCanvas, loadLang, mapLocaleToCanvasLang, filterPresetEntries, isDockElementHidden, sanitizeSessionFileBaseUI, extractCanvasJsonFromText, findNearestInputSnap, topoOrder, wouldCycle, classifyCanvasNodes, nodeActivityStyle, soloLeadNodeIds, layoutGraph, builtinTemplates, deadEndNodeIds, nextEffectLevel, nextMaxParallel, dropdownAlign, zoomAroundPoint, scrubZoom, applyPanStep, normalizeDirection, loadDefaultDirection, saveDefaultDirection, loadPresets, savePresets, buildPlan, loadDoc, saveDoc, pruneSessionStorage, storageKey, socketCenterY, nodeHeight, conditionBranchesForUI, distanceToEdge, edgeCurve, compatibleTargetsForWire, conditionVerdictSummary, entryRunButtonState, stopButtonState, deriveLeadStatuses, loopProgressDisplay, formatDurationMs, buildRunSummaryView, formatRunSummaryMarkdown, outputSocketX, inputSocketPos, outputSocketPos, normalizeRefsUI, edgeKeyUI, COMMENT_COLORS, COMMENT_FONT_SIZES, normalizeCommentsUI, nodesInsideComment, boundsForNodes, refitCommentsAfterLayout, commentHeaderScale, resizeCommentBox, mergeCommentsForDoc, clampMenuPos, cloneSelection, nextSelectionOnNodeClick, DEFAULT_SHORTCUTS, normalizeShortcut, formatShortcutFromEvent, matchesShortcut, applyShortcutBinding, normalizeMaxIterationsUI, loopMemberIdsUI, loopGroupsForUI, pruneInvalidLoopEdges, canLinkAsLoop, analyzeLoopSelection, loopEdgeArc },
     };
   },
 });

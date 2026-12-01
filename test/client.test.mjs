@@ -1715,3 +1715,44 @@ test('authoritative idle runState never re-locks deriveLeadStatuses or entryRunB
   });
   assert.equal(pausedDerived.leadReadyIds.has('l1'), true);
 });
+
+test('loadLang auto-detects DSH locale service, falls back to zh/en mapping, and respects manual localStorage override', () => {
+  const store = new Map();
+  const c = loadClientTestExports(store);
+
+  // BCP-47 mapping: zh / zh-CN / zh-TW -> zh; en / ja / fr -> en; empty -> ''
+  assert.equal(c.mapLocaleToCanvasLang('zh'), 'zh');
+  assert.equal(c.mapLocaleToCanvasLang('zh-CN'), 'zh');
+  assert.equal(c.mapLocaleToCanvasLang('zh-Hant-TW'), 'zh');
+  assert.equal(c.mapLocaleToCanvasLang('en'), 'en');
+  assert.equal(c.mapLocaleToCanvasLang('ja'), 'en');
+  assert.equal(c.mapLocaleToCanvasLang(''), '');
+
+  // Follows DSH `ctx.get('locale').getSnapshot().active` when no manual override is saved
+  assert.equal(c.loadLang({ get: (k) => (k === 'locale' ? { getSnapshot: () => ({ active: 'en' }) } : undefined) }), 'en');
+  assert.equal(c.loadLang({ get: (k) => (k === 'locale' ? { getSnapshot: () => ({ active: 'ja' }) } : undefined) }), 'en');
+  assert.equal(c.loadLang({ get: (k) => (k === 'locale' ? { getSnapshot: () => ({ active: 'zh' }) } : undefined) }), 'zh');
+
+  // Manual localStorage preference always overrides DSH locale
+  store.set(c.storageKey('lang'), 'zh');
+  assert.equal(c.loadLang({ get: (k) => (k === 'locale' ? { getSnapshot: () => ({ active: 'en' }) } : undefined) }), 'zh');
+  store.set(c.storageKey('lang'), 'en');
+  assert.equal(c.loadLang({ get: (k) => (k === 'locale' ? { getSnapshot: () => ({ active: 'zh' }) } : undefined) }), 'en');
+
+  // Preset & starter template search matches preset names, template ids/names, and inner node labels
+  const presetsMap = {
+    'PR 审查': { nodes: [{ id: 'n1', label: '安全审计' }] },
+    '发版流水线': { nodes: [{ id: 'n2', label: '打包检查' }] },
+  };
+  const tpls = [...c.builtinTemplates('en', 'lr')];
+  const allRes = c.filterPresetEntries(Object.keys(presetsMap), presetsMap, tpls, '');
+  assert.equal(allRes.matchedNames.length, 2);
+  assert.equal(allRes.matchedTemplates.length, tpls.length);
+
+  const byNode = c.filterPresetEntries(Object.keys(presetsMap), presetsMap, tpls, '安全');
+  assert.deepEqual([...byNode.matchedNames], ['PR 审查']);
+
+  const byTpl = c.filterPresetEntries(Object.keys(presetsMap), presetsMap, tpls, 'loop');
+  assert.equal(byTpl.matchedNames.length, 0);
+  assert.ok(byTpl.matchedTemplates.some((t) => t.id === 'tpl-loop'));
+});
