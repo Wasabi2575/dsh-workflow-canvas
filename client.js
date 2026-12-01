@@ -1101,7 +1101,10 @@ window.__ModuleLoader__.load({
         background: C.raised, color: C.text, cursor: 'grab',
         boxShadow: '0 2px 8px rgba(0,0,0,0.22)',
       },
-      nodeSel: { border: '2px solid ' + C.accent, boxShadow: '0 4px 18px rgba(47,129,247,0.22)' },
+      nodeSel: {
+        border: '1px solid ' + C.accent,
+        boxShadow: '0 0 0 1px ' + C.accent + ', 0 4px 18px rgba(47,129,247,0.22)',
+      },
       leadNode: {},
       orphanNode: { border: '1px dashed ' + C.dim, opacity: 0.65 },
       nodeHeader: {
@@ -1127,7 +1130,7 @@ window.__ModuleLoader__.load({
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', zIndex: 2,
       },
       nodeChromeClip: {
-        position: 'absolute', inset: 0, overflow: 'hidden',
+        position: 'absolute', inset: 0, borderRadius: '9px', overflow: 'hidden',
         pointerEvents: 'none', zIndex: 1,
       },
       topBar: {
@@ -9270,9 +9273,9 @@ window.__ModuleLoader__.load({
               const stateStyle = isSelected
                 ? S.nodeSel
                 : isRunning || isLeadReady
-                  ? { border: '1.5px solid #2f81f7' }
+                  ? { border: '1px solid #2f81f7', boxShadow: '0 0 0 1px rgba(47,129,247,0.45), 0 2px 8px rgba(0,0,0,0.22)' }
                   : isFailed
-                    ? { border: '1.5px solid rgba(229,83,75,0.8)', boxShadow: '0 0 12px rgba(229,83,75,0.18)' }
+                    ? { border: '1px solid rgba(229,83,75,0.85)', boxShadow: '0 0 0 1px rgba(229,83,75,0.45), 0 0 12px rgba(229,83,75,0.18)' }
                     : isDone
                       ? { border: '1px solid rgba(63,185,80,0.55)' }
                       : isDeadEnd || hasNoOutgoing
@@ -9342,12 +9345,7 @@ window.__ModuleLoader__.load({
                     title: tagDisp.nodeTip || undefined,
                   }, tagDisp.nodeTagText);
                 })(),
-                h('div', {
-                  style: {
-                    ...S.nodeChromeClip,
-                    borderRadius: isSelected ? '8px' : ((isRunning || isLeadReady || isFailed) ? '8.5px' : '9px'),
-                  },
-                },
+                h('div', { style: S.nodeChromeClip },
                   h('div', {
                     className: (isRunning || isLeadReady) && fxLevel === 'vivid' ? 'dsh-wc-topbar-vivid' : undefined,
                     style: {
