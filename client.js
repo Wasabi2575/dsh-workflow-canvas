@@ -1126,9 +1126,13 @@ window.__ModuleLoader__.load({
         fontWeight: 600, fontSize: '12px', lineHeight: '18px',
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', zIndex: 2,
       },
+      nodeChromeClip: {
+        position: 'absolute', inset: 0, overflow: 'hidden',
+        pointerEvents: 'none', zIndex: 1,
+      },
       topBar: {
         position: 'absolute', left: 0, right: 0, top: 0, height: '4px',
-        borderRadius: '10px 10px 0 0', zIndex: 2, pointerEvents: 'none',
+        zIndex: 2, pointerEvents: 'none',
       },
       statusChip: {
         position: 'absolute', left: '10px', bottom: '5px', fontSize: '10px', lineHeight: '14px',
@@ -9339,13 +9343,20 @@ window.__ModuleLoader__.load({
                   }, tagDisp.nodeTagText);
                 })(),
                 h('div', {
-                  className: (isRunning || isLeadReady) && fxLevel === 'vivid' ? 'dsh-wc-topbar-vivid' : undefined,
                   style: {
-                    ...S.topBar,
-                    background: topBarBg,
+                    ...S.nodeChromeClip,
+                    borderRadius: isSelected ? '8px' : ((isRunning || isLeadReady || isFailed) ? '8.5px' : '9px'),
                   },
-                }),
-                h('div', { style: S.nodeHeader }),
+                },
+                  h('div', {
+                    className: (isRunning || isLeadReady) && fxLevel === 'vivid' ? 'dsh-wc-topbar-vivid' : undefined,
+                    style: {
+                      ...S.topBar,
+                      background: topBarBg,
+                    },
+                  }),
+                  h('div', { style: S.nodeHeader }),
+                ),
                 h('div', { style: S.bandDivider }),
                 isEntry
                   ? (() => {
