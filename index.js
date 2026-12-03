@@ -1331,6 +1331,7 @@ async function executePlan(scope, plan, args, exec) {
   const wantRetryFailedOpt = opts.retryFailed === true;
   const hasFromNodesOpt = Array.isArray(opts.fromNodes) && opts.fromNodes.length > 0;
   const isPartialIntent = wantRetryFailedOpt || hasFromNodesOpt;
+  // === SECTION: executePlan-prep — task inheritance, inactive node sets, effective edges, loop meta ===
   const activePausedRun = (sid && opts.reset !== true) ? runBySession.get(sid) : null;
   const priorRun = (sid && opts.reset !== true)
     ? (activePausedRun || lastRunBySession.get(sid) || null)
@@ -1434,6 +1435,7 @@ async function executePlan(scope, plan, args, exec) {
     ? Math.max(1, Math.min(8, Math.floor(parsedMaxParallel)))
     : 4;
   const sig = JSON.stringify(plan);
+  // === SECTION: executePlan-state-init — run state creation/reuse, retry carry-over ===
   let state = runBySession.get(sid);
   const wantRetryFailed = opts.retryFailed === true;
   const resolvedFromIds = [];
@@ -1648,6 +1650,7 @@ async function executePlan(scope, plan, args, exec) {
   state.nodeMeta = nodeMeta;
   state.loopMeta = loopMeta;
 
+  // === SECTION: executePlan-helpers — emit/snapshot, deps, lead lookup, branch prune ===
   const buildLoopProgressList = () => buildLoopTelemetry(state).loops;
 
   const emitRunState = (status, waitingLead, reasonOverride) => {
@@ -1726,6 +1729,7 @@ async function executePlan(scope, plan, args, exec) {
     }
   };
 
+  // === SECTION: executePlan-pool-and-abort — lead result, concurrency pool, abort handling, launchReadyAgents ===
   let leadResult = typeof opts.leadResult === 'string' ? opts.leadResult : undefined;
   // Event-driven concurrency pool: as soon as any node finishes, newly unblocked
   // downstream agents start immediately instead of waiting for slower siblings.
@@ -1888,6 +1892,7 @@ async function executePlan(scope, plan, args, exec) {
   };
 
   try {
+  // === SECTION: executePlan-main-loop — scheduling loop and run finalization ===
   for (;;) {
     if (isAborted()) {
       return finishAborted();

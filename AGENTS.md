@@ -6,6 +6,8 @@ Repository-level constraints and architecture map for developing `dsh-workflow-c
 
 ## 1. Repository Map
 
+> **Large files**: run `grep -n "// === SECTION"` on `client.js` / `index.js` (or the split modules) to locate regions, then read only the needed line range. Never hard-code line numbers in docs.
+
 - `index.js` — Backend DSH Cordis plugin: DAG/loop executor, `canvas_*` tools, `/canvas-sync` & `/canvas-stop` commands, `systemPrompt.context` builder, and `.run.json` run-state telemetry.
 - `lib/graph.js` — Pure ESM graph, condition, loop, prompt clipping, error-classifier, normalization, and patch helpers shared by `index.js`.
 - `lib/presets.js` — Pure ESM built-in starter templates, preset resolution, and preset-to-canvas/plan conversion shared by `index.js`.

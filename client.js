@@ -3,6 +3,7 @@ window.__ModuleLoader__.load({
   // client bundle by this id and silently skips loading if it drifts.
   id: 'dsh-workflow-canvas',
   factory(require) {
+    // === SECTION: prelude — React aliases, LiveElapsedText, dock visibility, workspaceFiles resolver ===
     const React = require('react');
     const h = React.createElement;
     const useState = React.useState;
@@ -74,6 +75,7 @@ window.__ModuleLoader__.load({
       return workspaceFilesService;
     }
 
+    // === SECTION: constants — tab ids, storage keys, geometry/loop/effect constants, ensureStyles ===
     const TAB_ID = '@local/dsh-workflow-canvas';
     const KIND = 'workflow';
     const STORAGE_PREFIX = 'dsh-workflow-canvas:v1:';
@@ -183,6 +185,7 @@ window.__ModuleLoader__.load({
     const LANG_KEY = STORAGE_PREFIX + 'lang';
     const LANG_CHANGE_EVENT = 'dsh-wc-lang-changed';
     const STARTER_COLLAPSED_KEY = STORAGE_PREFIX + 'starterCollapsed';
+    // === SECTION: i18n — I18N zh/en string tables ===
     const I18N = {
       zh: {
         addAgent: '+ 子代理', addLead: '+ Lead', addCond: '+ 条件', undo: '↶ 撤销', redo: '↷ 重做', sync: '↥ 同步',
@@ -738,6 +741,7 @@ window.__ModuleLoader__.load({
       },
     };
 
+    // === SECTION: lang — pick(), locale mapping, starter-collapsed pref, preset filtering ===
     /** Bilingual string for text read outside the component (tab titles, guide). */
     function pick(zh, en) {
       return loadLang() === 'en' ? en : zh;
@@ -826,6 +830,7 @@ window.__ModuleLoader__.load({
       return { matchedNames, matchedTemplates };
     }
 
+    // === SECTION: styles — color palette C and style map S ===
     const C = {
       text: 'var(--dsw-alias-label-primary, inherit)',
       dim: 'var(--dsw-alias-label-tertiary, rgba(140,140,140,0.95))',
@@ -1493,6 +1498,7 @@ window.__ModuleLoader__.load({
       },
     };
 
+    // === SECTION: comments-selection — host ctx, refs/comments normalization, menu clamp, selection clone ===
     let hostCtx = null;
     let cachedModels = [];
 
@@ -1836,6 +1842,7 @@ window.__ModuleLoader__.load({
       return { next: cur.includes(id) ? cur : [id], toggledOff: false };
     }
 
+    // === SECTION: run-state-ui — socket helpers, run/stop button state, Lead statuses, loop progress ===
     function socketCenterY(i) {
       return SOCKET_BAND_TOP + i * ROW_H + ROW_H / 2;
     }
@@ -2121,6 +2128,7 @@ window.__ModuleLoader__.load({
       };
     }
 
+    // === SECTION: run-summary — duration format, run summary view and markdown ===
     /** Format millisecond durations cleanly for badges, KPI cards and Markdown tables. */
     function formatDurationMs(ms) {
       if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—';
@@ -2377,6 +2385,7 @@ window.__ModuleLoader__.load({
       return lines.join('\n');
     }
 
+    // === SECTION: geometry-loops-layout — branches, socket/edge geometry, loop analysis, topo, layout ===
     function isCustomBranches(node) {
       return Boolean(node && node.kind === 'condition' && Array.isArray(node.branches) && node.branches.length >= 2);
     }
@@ -3100,6 +3109,7 @@ window.__ModuleLoader__.load({
       });
     }
 
+    // === SECTION: templates — built-in starter templates ===
     /** Starter templates shipped with the plugin so new users can try one click away. */
     function builtinTemplates(lang, direction) {
       const en = lang === 'en';
@@ -3422,6 +3432,7 @@ window.__ModuleLoader__.load({
       ];
     }
 
+    // === SECTION: plan — buildPlan (canvas -> host plan) ===
     /** Everything the Host executor needs; no prompts are pre-rendered here. */
     function buildPlan(nodes, edges, opts) {
       const entry = nodes.find((n) => n.id === 'lead');
@@ -3521,6 +3532,7 @@ window.__ModuleLoader__.load({
       return { plan: planOut };
     }
 
+    // === SECTION: prefs-storage — cut/fx/parallel prefs, shortcuts, zoom math, presets, doc storage, sessionFace ===
     function loadCutMode() {
       try {
         return window.localStorage.getItem(STORAGE_PREFIX + 'cut') !== 'off';
@@ -3925,6 +3937,7 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // === SECTION: error-boundary — CanvasBoundary ===
     /**
      * Keeps a rendering failure visible: without this the whole tab renders as
      * an empty box and the reason is lost.
@@ -3959,6 +3972,7 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // === SECTION: workflow-canvas — WorkflowCanvas component: refs, state, effects, handlers, render ===
     function WorkflowCanvas(props) {
       const sessionId = props && props.sessionId;
       const stored = useRef(loadDoc(sessionId));
@@ -4003,6 +4017,7 @@ window.__ModuleLoader__.load({
       const [maxParallel, setMaxParallel] = useState(loadMaxParallel);
       const maxParallelRef = useRef(maxParallel);
       maxParallelRef.current = maxParallel;
+      // === SECTION: wc-effects-persist — styles, presets, debounced localStorage save, dirty tracking ===
       useEffect(() => { ensureStyles(); }, []);
       const cutRef = useRef(null);
       /** Timestamp of the remote document being applied, so saving it does not bump the clock. */
@@ -4400,6 +4415,7 @@ window.__ModuleLoader__.load({
         return { ...c, ...(inside.length ? { nodeIds: inside } : null) };
       });
 
+      // === SECTION: wc-host-sync — publish/sync to host, turn-start sync, live node status ===
       // Publishing renders a command card in chat (`recordInput: false` only omits the
       // encoded payload args from history), so it only runs on enable, preset/import/clear,
       // manual Sync, Entry Run, or turn-start when `enabled && dirty`.
@@ -4894,6 +4910,7 @@ window.__ModuleLoader__.load({
         setView(next);
       };
 
+      // === SECTION: wc-viewport — wheel zoom, initial fit ===
       // Zoom with the wheel, anchored on the cursor: the content point under the
       // pointer stays under it while the scale changes. Also absorbs any browser
       // focus-induced scroll on the hidden-overflow canvas so coordinates never drift.
@@ -5101,6 +5118,7 @@ window.__ModuleLoader__.load({
         };
       }, []);
 
+      // === SECTION: wc-edit-actions — history snapshots, node/edge/comment/loop edit handlers ===
       // Snapshot before every structural change so a mis-click can be undone/redone.
       const pushSnapshot = () => {
         historyRef.current.push({
@@ -6045,6 +6063,7 @@ window.__ModuleLoader__.load({
         setDragging(false);
       };
 
+      // === SECTION: wc-input — pan, shortcuts, summary tick, drag listeners ===
       // Middle-mouse drag (or Space + left-drag) pans the canvas from anywhere inside it.
       useEffect(() => {
         const inside = (ev) => {
@@ -6846,6 +6865,7 @@ window.__ModuleLoader__.load({
         return true;
       };
 
+      // === SECTION: wc-file-poll — host-written canvas file polling, model catalog, dropdown helpers ===
       // The Host writes generated canvases where the workspace Remote can read
       // them; polling that file is the only Host -> canvas channel available.
       // Pause polling while the window or keepMounted tab is hidden, cache matched
@@ -7455,6 +7475,7 @@ window.__ModuleLoader__.load({
 
       const fxName = (level) => (level === 'minimal' ? t('fxMinimal') : (level === 'vivid' ? t('fxVivid') : t('fxStandard')));
       const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+      // === SECTION: wc-derived-state — classification cache, lead/run status derivation, timing ===
       // Cache classification independently of geometry; other graph metadata still
       // refreshes on node edits while pan/zoom and status polls reuse both caches.
       const activityKey = canvasActivityKey(nodes, edges);
@@ -7909,6 +7930,7 @@ window.__ModuleLoader__.load({
         );
       };
 
+      // === SECTION: wc-render-world — canvas world sizing and node/edge rendering prep ===
       // The canvas grows with its nodes and comments so links/notes past the original size are
       // still painted instead of being clipped by the SVG viewport.
       const contentW = Math.max(CONTENT_W, WORLD_PAD + Math.max(0, ...nodes.map((n) => n.x + NODE_W), ...comments.map((c) => c.x + c.w)) + 400);
@@ -8739,6 +8761,7 @@ window.__ModuleLoader__.load({
             const lf = addMenu.linkFrom || null;
             const srcNode = lf && lf.fromId ? nodeById.get(lf.fromId) : null;
             const compat = lf ? compatibleTargetsForWire(srcNode, lf.type) : { agent: true, lead: true, condition: true, leadBlockedReason: '' };
+      // === SECTION: wc-render — main return: top bar, canvas, menus, modals ===
       return h('div', {
               style: { ...S.addMenu, left: addMenu.sx + 'px', top: addMenu.sy + 'px' },
               onMouseDown: (e) => e.stopPropagation(),
@@ -10094,6 +10117,7 @@ window.__ModuleLoader__.load({
       );
     }
 
+    // === SECTION: module-tail — inject/apply registration and __test exports ===
     return {
       inject: ['slots', 'sessions', 'remote', 'remote.session', 'sidebarRight'],
       apply(ctx) {
