@@ -113,6 +113,13 @@ function loadClientTestExports(clientSrc) {
 
 console.log('Running dsh-workflow-canvas repository checks...\n');
 
+// 0. client.js must match the concatenation build of src/client/*.js (no hand-edited generated file)
+{
+  const res = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'build-client.mjs'), '--check'], { encoding: 'utf8' });
+  if (res.status === 0) pass('client.js in sync with src/client/');
+  else fail(`client.js drift: ${(res.stderr || res.stdout || '').trim()}`);
+}
+
 // 1. JS Syntax Checks
 const libFiles = existsSync(path.join(ROOT, 'lib'))
   ? readdirSync(path.join(ROOT, 'lib')).filter((f) => f.endsWith('.js')).map((f) => `lib/${f}`)
@@ -268,6 +275,7 @@ if (packRes.status !== 0) {
       p.startsWith('docs/images/') ||
       p.startsWith('.agents/') ||
       p.startsWith('scripts/') ||
+      p.startsWith('src/') ||
       p.startsWith('test/') ||
       p.startsWith('.dsh/') ||
       p === 'AGENTS.md' ||

@@ -52,6 +52,10 @@
   },
   "scripts": {
     "check": "node scripts/check.mjs",
+    "build": "node scripts/build-client.mjs",
+    "build:check": "node scripts/build-client.mjs --check",
+    "map": "node scripts/build-client.mjs --map",
+    "prepublishOnly": "npm run build && npm run check && npm test",
     "test": "node --test"
   },
   "dsh": {

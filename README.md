@@ -155,7 +155,7 @@ Active nodes glow blue with animated flow wires and turn green when done (indivi
 ## Development & internals
 
 - See [**Mechanism & Architecture**](docs/MECHANISM.md) ([中文](docs/MECHANISM.zh.md)) for the Client ↔ Host bridge, event-driven concurrency pool, link semantics, and cold resume.
-- Edit `client.js` / `index.js` and reload (Host changes require restart). Run `npm test` for the test suite. Compact plugin page: [docs/DETAIL.md](docs/DETAIL.md).
+- Edit `src/client/*.js` (then `npm run build` regenerates `client.js`) / `index.js` + `lib/*.js` and reload (Host changes require restart). Run `npm test` for the test suite. Compact plugin page: [docs/DETAIL.md](docs/DETAIL.md).
 
 ## Acknowledgements
 

@@ -18,7 +18,8 @@ Repository-level constraints and architecture map for developing `dsh-workflow-c
 - `lib/graph.js` — Pure ESM graph, condition, loop, prompt clipping, error-classifier, normalization, and patch helpers shared by `index.js`.
 - `lib/presets.js` — Pure ESM built-in starter templates, preset resolution, and preset-to-canvas/plan conversion shared by `index.js`.
 - `lib/telemetry.js` — Pure ESM zero-token run-summary snapshot builder, LRU map eviction helpers, and throttled stale `.dsh/canvas/*.json` cleanup.
-- `client.js` — Frontend sidebar UI (vanilla React via `h`, zero build step): canvas rendering, pan/zoom/layout (`lr` & `tb`), undo/redo, presets, `I18N` (`zh`/`en`), and `helpBody`.
+- `src/client/*.js` — **Source of truth** for the frontend sidebar UI (vanilla React via `h`): fragments concatenated in order by `scripts/build-client.mjs` into one shared `factory(require)` scope (no imports between fragments; `npm run map` prints live provides/uses). `20-workflow-canvas.js` holds `CanvasBoundary` + `WorkflowCanvas` (use its `wc-*` SECTION markers); `02-i18n.js` = `I18N`; `04-styles.js` = `C`/`S`; `08-geometry.js` = edge/loop/layout; `09-templates.js`; `10-plan.js` = `buildPlan`; `11-storage.js` = prefs/presets/doc storage; `99-tail.js` = `inject`/`apply`/`__test`.
+- `client.js` — **GENERATED** single-file CJS bundle that DSH loads (committed). Never edit it by hand: edit `src/client/*.js`, then `npm run build` (`npm run check` fails on drift). Canvas rendering, pan/zoom/layout (`lr` & `tb`), undo/redo, presets, `I18N` (`zh`/`en`), and `helpBody` all live here after the build.
 - `skills/workflow-canvas/SKILL.md` — Runtime DSH plugin skill read by the host agent.
 - `docs/DETAIL.md`, `docs/MECHANISM.zh.md`, `docs/MECHANISM.md`, `README.zh.md`, `README.md` — User & architecture docs.
 - `locale/zh.json`, `locale/en.json` — Plugin manifest/metadata localization.
@@ -29,6 +30,7 @@ Repository-level constraints and architecture map for developing `dsh-workflow-c
 
 - Static health & consistency gate: `npm run check` (`scripts/check.mjs`: JS syntax, JSON/locale parity, `I18N` parity & dead keys, `S.*` dead styles, local doc links, backward-compatible `inject`, npm tarball size & hygiene)
 - Test suite: `npm test` (`node --test`)
+- **Client source & build**: edit `src/client/*.js`, then run `npm run build` to regenerate `client.js` (check fails on drift). Fragments share one scope; honor the paste order in `scripts/build-client.mjs`. Keep fragment indentation (4 spaces) so output stays byte-equivalent.
 - **`client.js` `vm` sandbox tests**: Arrays/objects returned from the `vm` context have different prototypes — unwrap them (`[...arr]`, `{ ...obj }`) before `assert.deepEqual`.
 
 ## 3. DSH Host API Contract (Zero Guessing)
@@ -98,6 +100,6 @@ Repository-level constraints and architecture map for developing `dsh-workflow-c
 When adding or changing features, node fields, tools, commands, or UI controls, keep all affected surfaces in sync:
 
 1. **Agent runtime surface (`index.js`, `lib/context.js`, `lib/tools.js`, `lib/presets.js`)**: `buildActiveCanvasContext`, `SKILL_DESCRIPTION` (must match `skills/workflow-canvas/SKILL.md` frontmatter `description`), built-in templates, tool schemas/descriptions, and tool `render()` outputs (`canvas_inspect`, `canvas_preset`, `canvas_workflow`, `canvas_patch`, `canvas_generate`).
-2. **Client UI & serialization (`client.js`)**: `I18N` (`zh`/`en`), `helpBody` (`zh`/`en`), `buildPlan`, `applyCanvasDoc` (including remote field deletion cleanup), presets, and JSON import/export.
+2. **Client UI & serialization (`src/client/*.js` → built `client.js`)**: `I18N` (`zh`/`en`), `helpBody` (`zh`/`en`), `buildPlan`, `applyCanvasDoc` (including remote field deletion cleanup), presets, and JSON import/export.
 3. **Docs & metadata**: `README.zh.md`, `README.md`, `docs/DETAIL.md`, `docs/MECHANISM.zh.md`, `docs/MECHANISM.md`, `skills/workflow-canvas/SKILL.md`, `locale/zh.json`, `locale/en.json`, `package.json` `description`.
 4. **Tests**: Cover new backend logic in `test/executor.test.mjs`, `test/loops.test.mjs`, or `test/tools.test.mjs`, and client helpers in `test/client.test.mjs`; whenever changing shared helpers (`edgeKey`, `safeSessionFileBase`, `loopMemberIds`, `normalizeRefs`, `normalizeMaxIterations`, `buildPlan`/`withoutEntry`, `classifyCanvasNodes`, built-in templates), keep `test/parity.test.mjs` in sync.

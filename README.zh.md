@@ -156,7 +156,7 @@
 ## 开发与原理
 
 - 底层双向同步、并发池调度、三色连线运行时机制与冷恢复详见 [**工作机制与架构原理**](docs/MECHANISM.zh.md)（[English](docs/MECHANISM.md)）。
-- 本地开发：改完 `client.js` / `index.js` 重载应用（Host 改动需重启），运行 `npm test` 执行全套单测。插件详情页见 [docs/DETAIL.md](docs/DETAIL.md)。
+- 本地开发：改 `src/client/*.js`（再运行 `npm run build` 生成 `client.js`）/ `index.js` + `lib/*.js` 后重载应用（Host 改动需重启），运行 `npm test` 执行全套单测。插件详情页见 [docs/DETAIL.md](docs/DETAIL.md)。
 
 ## 致谢
 
