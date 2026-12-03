@@ -7,6 +7,7 @@
 //
 // Fragments share ONE lexical scope (they are pasted inside `factory(require) { ... }`), so there are no
 // imports between them. Order below is the paste order; keep it explicit (never rely on readdir order).
+import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -98,7 +99,12 @@ function main() {
     process.exit(1);
   }
   writeFileSync(target, built);
-  console.log(`wrote client.js (${built.split('\n').length} lines from ${FRAGMENTS.length} fragments)`);
+  const syntax = spawnSync(process.execPath, ['--check', target], { encoding: 'utf8' });
+  if (syntax.status !== 0) {
+    console.error(`syntax check failed on generated client.js:\n${syntax.stderr || syntax.stdout || ''}`);
+    process.exit(1);
+  }
+  console.log(`wrote client.js (${built.split('\n').length} lines from ${FRAGMENTS.length} fragments, syntax OK)`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
