@@ -8,7 +8,13 @@ Repository-level constraints and architecture map for developing `dsh-workflow-c
 
 > **Large files**: run `grep -n "// === SECTION"` on `client.js` / `index.js` (or the split modules) to locate regions, then read only the needed line range. Never hard-code line numbers in docs.
 
-- `index.js` — Backend DSH Cordis plugin: DAG/loop executor, `canvas_*` tools, `/canvas-sync` & `/canvas-stop` commands, `systemPrompt.context` builder, and `.run.json` run-state telemetry.
+- `index.js` — Thin backend DSH Cordis plugin entry: `apply` (systemPrompt context, skill provider, `/canvas-sync` & `/canvas-stop` commands), `SKILL_*`, and the stable re-export list consumed by tests.
+- `lib/state.js` — Shared per-process session Maps (`canvasBySession`, `runBySession`, `activeRunBySession`, `lastRunBySession`, `childByNode`, `liveChild`, `presetsByName`). Dependency order (acyclic): `state → spawn → store → executor → context/tools → index`.
+- `lib/store.js` — Profile store persistence, atomic `.dsh/canvas/*.json` / `.run.json` publish, loop telemetry (owns the `lastSaved*` / `lastPublish*` `let`s — never reassign across modules).
+- `lib/spawn.js` — `spawnOnce` / `spawnNode`, child turn error recovery, warm retry & fallback model.
+- `lib/executor.js` — `abortSessionRun` / `abortSessionNode`, `runPlan`, `executePlan` (DAG/loop scheduler; see its `executePlan-*` SECTION markers).
+- `lib/context.js` — `inspectPlan`, `buildActiveCanvasContext`, `sessionIdFromContext`, `syncPresetsCatalog`, `handleCanvasPreset`.
+- `lib/tools.js` — `registerCanvasTools(ctx)`: the 5 `canvas_*` tool registrations and `render()` outputs.
 - `lib/graph.js` — Pure ESM graph, condition, loop, prompt clipping, error-classifier, normalization, and patch helpers shared by `index.js`.
 - `lib/presets.js` — Pure ESM built-in starter templates, preset resolution, and preset-to-canvas/plan conversion shared by `index.js`.
 - `lib/telemetry.js` — Pure ESM zero-token run-summary snapshot builder, LRU map eviction helpers, and throttled stale `.dsh/canvas/*.json` cleanup.
@@ -91,7 +97,7 @@ Repository-level constraints and architecture map for developing `dsh-workflow-c
 
 When adding or changing features, node fields, tools, commands, or UI controls, keep all affected surfaces in sync:
 
-1. **Agent runtime surface (`index.js`, `lib/presets.js`)**: `buildActiveCanvasContext`, `SKILL_DESCRIPTION` (must match `skills/workflow-canvas/SKILL.md` frontmatter `description`), built-in templates, tool schemas/descriptions, and tool `render()` outputs (`canvas_inspect`, `canvas_preset`, `canvas_workflow`, `canvas_patch`, `canvas_generate`).
+1. **Agent runtime surface (`index.js`, `lib/context.js`, `lib/tools.js`, `lib/presets.js`)**: `buildActiveCanvasContext`, `SKILL_DESCRIPTION` (must match `skills/workflow-canvas/SKILL.md` frontmatter `description`), built-in templates, tool schemas/descriptions, and tool `render()` outputs (`canvas_inspect`, `canvas_preset`, `canvas_workflow`, `canvas_patch`, `canvas_generate`).
 2. **Client UI & serialization (`client.js`)**: `I18N` (`zh`/`en`), `helpBody` (`zh`/`en`), `buildPlan`, `applyCanvasDoc` (including remote field deletion cleanup), presets, and JSON import/export.
 3. **Docs & metadata**: `README.zh.md`, `README.md`, `docs/DETAIL.md`, `docs/MECHANISM.zh.md`, `docs/MECHANISM.md`, `skills/workflow-canvas/SKILL.md`, `locale/zh.json`, `locale/en.json`, `package.json` `description`.
 4. **Tests**: Cover new backend logic in `test/executor.test.mjs`, `test/loops.test.mjs`, or `test/tools.test.mjs`, and client helpers in `test/client.test.mjs`; whenever changing shared helpers (`edgeKey`, `safeSessionFileBase`, `loopMemberIds`, `normalizeRefs`, `normalizeMaxIterations`, `buildPlan`/`withoutEntry`, `classifyCanvasNodes`, built-in templates), keep `test/parity.test.mjs` in sync.
