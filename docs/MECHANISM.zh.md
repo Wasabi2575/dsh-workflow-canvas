@@ -9,7 +9,7 @@
 ## 1. 整体架构：Client 与 Host 的双向通道
 
 插件由两部分组成：
-- **客户端（`client.js`）**：挂载在 DSH 右侧边栏的 `Workflow` 标签页（`keepMounted: true` 且按 `sessionId` 设 `key` 隔离，收起侧边栏时保留画布状态），负责图形编辑、跨会话实时预设同步、全局布局偏好、`rAF` 流畅渲染、可见性自适应轮询与实时状态渲染。
+- **客户端（`client.js`）**：挂载在 DSH 右侧边栏的 `Workflow` 标签页（`keepMounted: true` 且按 `sessionId` 设 `key` 隔离，收起侧边栏时保留画布状态），负责图形编辑、跨会话实时预设同步、通过可选 `modelDirectories` 服务与 DSH 设置页模型目录实时同步（旧版宿主自动回退 `modelCatalog()`）、全局布局偏好、`rAF` 流畅渲染、可见性自适应轮询与实时状态渲染。
 - **Host 侧（`index.js` + `lib/graph.js` + `lib/presets.js` + `lib/telemetry.js`）**：注册技能 `workflow-canvas`、精简会话级强上下文注入 `systemPrompt.context`、两条命令（`/canvas-sync` 与 `/canvas-stop`），以及 5 个工具（`canvas_inspect`、`canvas_preset`、`canvas_generate`、`canvas_patch`、`canvas_workflow`），负责真实调度子代理、上游超长输出头尾智能裁剪、只读节点瞬态错误自动退避重试、统一中止、LRU 内存/磁盘清理与原子持久化。
 
 ```mermaid
@@ -66,7 +66,7 @@ flowchart LR
      - 遇到**条件节点（`kind: "condition"`）**时，以轻量只读模式（`minimal`）+ 严格结构化 `outputSchema` 判断命中分支（支持默认 `if/else`、任意多路 `switch/case` 单选与 `multiMatch` 多选并行），随即阻断未命中出边并用祖先感知 BFS 剪枝未命中分支（包括防止上游 `session-ref` 侧线绕过条件）；若所有分支均未命中或条件节点自身失败，则绝不瞎猜分支，直接跳过中间分支转交最近下游 Lead（无下游 Lead 时熔断暂停）；
      - 遇到命中的**受控回环边（`loop: true, maxIterations: 1–10`）**时（`multiMatch` 下回环优先）：若未超单环上限与全局安全上限（`20` 次），精准重置 `descendants(入口) ∩ ancestors(条件)` 环内节点的运行状态（环外旁路不受影响），把打回理由注入回环入口（同时支持子代理与 `Lead` 节点），并在入口上一轮执行健康时自动复用其热子会话发送增量修正提示词（**与记忆钉选 `memoryChildId` 的优先级**：首轮优先进入钉选/记忆会话；若首轮健康完成，重试轮复用同一热会话发送增量修正；若首轮崩溃、空输出或热会话被 Host 拒绝，则该重试轮跳过 `memoryChildId`/`keepSession` 改开干净新会话带完整背景与打回理由重做，避免在损坏上下文里死循环）；若达到上限则熔断停止回跳，汇总 `1..N` 轮失败理由转交最近下游 Lead 拍板；
      - 遇到**中间 Lead 节点**（支持 `Lead → Lead` 阶段串联）时暂停并返回 `status: "need-lead"`；遇到**末尾终审 Lead**（无剩余下游）时直接一步返回 `status: "done"` 与 `finalLead`，无需多余回调轮次；
-   - 支持 **`retryFailed: true`** 或 **`fromNodes: [...]`** 局部重跑：自动复用上次已成功节点的缓存结果，仅重跑失败/目标节点及其下游；传 `reset: true` 则从头重跑；传 **`cancel: true`** 或通过画布 **`⏹ 终止`** 触发并发命令 **`/canvas-stop`**（亦对齐 DSH 原生聊天停止按钮）时，立即调用 `subagents.interrupt(cid, { kind: 'user' })`、`drainDescendants([rootAgent])` 与 `rootAgent.cancel({ kind: 'user' }, { keepInbox: true })`，以 `abortPromise` 秒级跳出并发池、阻止拉起备用模型重试，同时保留已完成节点缓存并清空 `waitingLead` / `.run.json`。
+   - 支持 **`retryFailed: true`** 或 **`fromNodes: [...]`** 局部重跑：若画布原任务未改且未传入新 `task`，自动继承上次生效的覆盖任务（`effectiveTask`）并复用已成功节点的缓存结果（若画布任务变更或传入新 `task`，自动作废旧缓存）；同时 `briefFor` 会把总任务与全局约束一并下发到下游节点。传 `reset: true` 则从头重跑；传 **`cancel: true`** 或通过画布 **`⏹ 终止`** 触发并发命令 **`/canvas-stop`**（亦对齐 DSH 原生聊天停止按钮）时，立即调用 `subagents.interrupt(cid, { kind: 'user' })`、`drainDescendants([rootAgent])` 与 `rootAgent.cancel({ kind: 'user' }, { keepInbox: true })`，以 `abortPromise` 秒级跳出并发池、阻止拉起备用模型重试，同时保留已完成节点缓存并清空 `waitingLead` / `.run.json`；传入节点 ID 的 **`/canvas-stop <nodeId>`**（对应卡片单节点 `⏹`）则仅中止目标节点并标记中性 `stopped` 状态，阻断其出边经 `recomputeBranchPrune` 剪枝独享下游，让并行兄弟分支继续运行并保存缓存。
 
 ```mermaid
 sequenceDiagram
@@ -108,11 +108,12 @@ sequenceDiagram
 - 节点开启记忆后，再次运行时按 **`memoryChildId`（节点下拉显式钉选）→ `childByNode`（持久化记忆槽）→ `liveChild`（进程内最近会话）** 顺序尝试复用旧 `childId`，确保临时关闭记忆的实验不会覆盖已存记忆。
 - **Host 重启后的冷恢复**：重启后 `liveChild` 为空，执行器会用落盘的 `childByNode` 尝试冷恢复；如果 Host 拒绝激活（`activation-failed`），插件会自动清除过期记录并无缝改开新会话，不会卡死工作流。
 
-### 失败恢复、瞬态重试与熔断隔离
-- 执行器严格对齐 DSH 0.2.2 `SubagentResult.diagnostic` 与 `stopReason` 契约：
-  1. **首轮严格 JSON 救援**：当条件或 `structured` 节点已输出严格合法的 JSON 文本但未调用 `structured_output` 工具、被宿主改写为 `error`（无 `diagnostic`）时，直接从输出中救援合法 JSON，零额外重试成本；
-  2. **只读瞬态重试与无 Schema 降级**：仅对 `minimal` / `condition` 只读节点在 `429/502/503/504/超时` 等瞬态错误时执行 1 次可中断退避重试（`600ms`），或在非 `max-tokens`/`refusal` 的 Schema 报错时降级无 Schema 重试一次；**永不自动重跑可写 `standard` 节点**；
-  3. **备用模型降级与熔断**：若配置了 `fallbackModel` / `fallbackProvider` 则用备用模型重试一次；检测到权限/沙箱拒绝或连续 2 次 `activation-failed` 时主动熔断防白耗额度；其余单点失败记入 `failed` 并在下游 prompt 头部插入警告，不中断无关分支。
+### 失败恢复、真实错误提取、瞬态重试与熔断隔离
+- 执行器严格对齐 DSH 0.2.2 `SubagentResult` 与可选 `sessionQuery` 契约：
+  1. **真实错误提取与 `UNSUPPORTED_REASONING_EFFORT` 自动重试**：鉴于宿主 `spawn` 本地捕获路径不填充 `diagnostic`，当子代理返回 `stopReason: "error"` 且缺少 `diagnostic` 时，插件通过可选 `scope.get('sessionQuery')`（`listEvents` + `readEvent` / `readSession`，按 `inheritedEventCount` 排除继承事件）回读子会话持久化日志中 `turn/end.data.reason.error` 的真实错误码与消息；若命中 `UNSUPPORTED_REASONING_EFFORT`，自动剥离 `reasoningEffort` 回退到模型默认档位原地重试一次（同时客户端切换模型也会自动清理不兼容的 `reasoning` 档位）；
+  2. **首轮严格 JSON 救援**：当条件或 `structured` 节点已输出严格合法的 JSON 文本但未调用 `structured_output` 工具、被宿主改写为 `error`（无 `diagnostic`）时，直接从输出中救援合法 JSON，零额外重试成本；
+  3. **只读瞬态重试与无 Schema 降级**：仅对 `minimal` / `condition` 只读节点在 `429/502/503/504/超时` 等瞬态错误时执行 1 次可中断退避重试（`600ms`），或在非 `max-tokens`/`refusal` 的 Schema 报错时降级无 Schema 重试一次；**永不自动重跑可写 `standard` 节点**；
+  4. **备用模型降级与熔断**：若配置了 `fallbackModel` / `fallbackProvider` 则用备用模型重试一次（跨模型切换时自动不沿用主模型的不兼容 `reasoning` 档位）；检测到权限/沙箱拒绝或连续 2 次 `activation-failed` 时主动熔断防白耗额度；其余单点失败记入 `failed` 并在下游 prompt 头部插入警告，不中断无关分支。
 
 ---
 
@@ -120,7 +121,7 @@ sequenceDiagram
 
 1. **节点反查标记**：`spawnOnce` 启动子代理时，固定把 `spec.label` 设为 `<节点名>#<nodeId>`。
 2. **状态与遥测实时追踪**：客户端在对话运行期间每 700ms（以及挂载与每轮结束时）读取 `sessions.list` 投影中的 `subagentCatalog` 与 `subagentTiming`，用末尾正则 `/#([^\s#]+)$/` 精准反查子代理状态（`running` 具最高优先级，避免多轮重试被历史记录覆盖）与 `childId`；同时轮询 Host 写入的 `<workspace>/.dsh/canvas/<sid>.run.json` 获取条件判决（`decisions`）、剪枝集（`pruned`）、阻断边（`blockedEdges`）、回环实时轮次（`loopCounts` / `nodeAttempts`）、待拍板状态（`waitingLead`）以及零 Token 复盘快照（`summary`：各节点耗时、回退/续接标记与回环历史，绝不注入模型上下文）。
-3. **Lead「待拍板」权威状态、统一终止与执行复盘**：优先以 `.run.json` 报告的权威状态为准（`need-lead` 高亮 **`⏸ 待拍板`**，`halted` / `done` / `idle` 绝不误回弹锁死），仅在缺失 `.run.json` 时回退到前向边启发式推导；左上角 **`⏹ 终止`** 按钮常态可见（空闲灰标、运行或待拍板亮红）；左下角 **复盘** 胶囊同样常驻可见（运行前呈灰色，运行后亮起并同步 `⋯ → 📊 执行复盘` 展示本地统计与一键导出 Markdown）。
+3. **Lead「待拍板」权威状态、禁用态隔离、统一终止与执行复盘**：优先以 `.run.json` 报告的权威状态为准（`need-lead` 高亮 **`⏸ 待拍板`**，`halted` / `done` / `idle` 绝不误回弹锁死），仅在缺失 `.run.json` 时回退到前向边启发式推导；画布未启用（`!enabled`）时主对话的普通任务绝不会点亮 `⏹ 终止` 或入口 Lead 运行态；左上角 **`⏹ 终止`** 按钮常态可见（空闲灰标、启用且运行或待拍板时亮红）；左下角 **复盘** 胶囊同样常驻可见（运行前呈灰色，运行后亮起并同步 `⋯ → 📊 执行复盘` 展示本地统计与一键导出 Markdown）。
 4. **一键直达真实子对话**：点击任意子代理节点左下角状态胶囊（如 `进行中 ↗` / `已完成 ↗`），客户端调用 `sidebarRight.openResource('dsh-resource://subagentchat/session/<childId>?parent=<sessionId>&mode=<mode>', { kind: 'subagentchat', preferNewPane: true })`，直接在新侧边窗格打开该子代理的真实对话记录。
 5. **分组注释框与独立便签**：注释元数据通过 `/canvas-sync` 与 `.dsh/canvas/<sid>.json` 在端到端间同步（AI 侧仅读写语义字段 `id` / `title` / `body` / `color` / `fontSize` / `nodeIds`，绝不参与 DAG 执行或消耗子代理 Token）。
 

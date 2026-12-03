@@ -661,6 +661,15 @@ test('entryRunButtonState covers ready, disabled (off/empty), running, and waiti
   assert.equal(off.disabled, true);
   assert.ok(off.title.includes('ON'));
 
+  // Disabled canvas must stay muted even while an unrelated main chat turn is running
+  const offWhileChatRuns = client.entryRunButtonState({ enabled: false, task: 'do x', sessionRunning: true, waitingLead: null, triggering: false, lang: 'zh' });
+  assert.equal(offWhileChatRuns.state, 'disabled');
+  assert.equal(offWhileChatRuns.disabled, true);
+  const stopWhileDisabled = client.stopButtonState({ enabled: false, sessionRunning: true, runningNodesCount: 0, waitingLead: null, triggering: false, stopping: false, lang: 'zh' });
+  assert.equal(stopWhileDisabled.active, false);
+  assert.equal(stopWhileDisabled.disabled, true);
+  assert.equal(stopWhileDisabled.mode, 'idle');
+
   const empty = client.entryRunButtonState({ enabled: true, task: '   ', sessionRunning: false, waitingLead: null, triggering: false, lang: 'en' });
   assert.equal(empty.state, 'disabled');
   assert.equal(empty.disabled, true);
@@ -1755,4 +1764,199 @@ test('loadLang auto-detects DSH locale service, falls back to zh/en mapping, and
   const byTpl = c.filterPresetEntries(Object.keys(presetsMap), presetsMap, tpls, 'loop');
   assert.equal(byTpl.matchedNames.length, 0);
   assert.ok(byTpl.matchedTemplates.some((t) => t.id === 'tpl-loop'));
+});
+
+test('running nodes render compact per-node stop button beside Running badge (both normal and terminal warning, zh/en, lr/tb) and hide it when idle/done/disabled', () => {
+  const all = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((n) => all(n, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((ch) => all(ch, out));
+    return out;
+  };
+  for (const lang of ['zh', 'en']) {
+    for (const direction of ['lr', 'tb']) {
+      const sid = 's-node-stop-' + lang + '-' + direction;
+      const nodes = [
+        { id: 'lead', kind: 'lead', label: 'Lead', task: 'run', x: 0, y: 0 },
+        { id: 'a', kind: 'agent', label: 'A', role: 'r1', x: 260, y: 0 },
+        { id: 'b', kind: 'agent', label: 'B', role: 'r2', x: 520, y: 0 },
+        { id: 'c', kind: 'agent', label: 'C', role: 'r3', x: 260, y: 200 },
+      ];
+      const edges = [
+        { id: 'e1', from: 'lead', to: 'a', type: 'prompt' },
+        { id: 'e2', from: 'a', to: 'b', type: 'prompt' },
+        { id: 'e3', from: 'lead', to: 'c', type: 'prompt' },
+      ];
+      const stateFixture = {
+        statusById: { a: 'running', b: 'running', c: 'done' },
+        runsById: {
+          a: { childId: 'kid-a', label: 'A#a' },
+          b: { childId: 'kid-b', label: 'B#b' },
+          c: { childId: 'kid-c', label: 'C#c' },
+        },
+      };
+
+      const store = new Map();
+      const c = loadClientTestExports(store, stateFixture);
+      store.set(c.storageKey('lang'), lang);
+      store.set(c.storageKey(sid), JSON.stringify({ enabled: true, direction, nodes, edges }));
+      const tree = c.WorkflowCanvas({ sessionId: sid });
+      const cards = new Map(all(tree).filter((el) => el.props && el.props['data-node']).map((el) => [el.props['data-node'], el]));
+
+      // Normal running node 'a' -> has compact stop button with tooltip
+      const stopA = all(cards.get('a')).find((el) => el.props && el.props['data-stop-node'] === 'a');
+      assert.ok(stopA, `normal running node renders stop button (${lang}/${direction})`);
+      assert.equal(stopA.props.title, c.I18N[lang].stopNodeTip);
+
+      // Running terminal warning node 'b' -> keeps warnChip intact AND renders compact stop button
+      const stopB = all(cards.get('b')).find((el) => el.props && el.props['data-stop-node'] === 'b');
+      const warnB = all(cards.get('b')).find((el) => el.props && el.props.style?.border === c.S.warnChip.border);
+      assert.ok(stopB, `running terminal warning node renders stop button (${lang}/${direction})`);
+      assert.ok(warnB, `running terminal warning node preserves warnChip (${lang}/${direction})`);
+
+      // Done node 'c' -> NO per-node stop button
+      const stopC = all(cards.get('c')).find((el) => el.props && el.props['data-stop-node'] === 'c');
+      assert.equal(stopC, undefined, `finished node must not render stop button (${lang}/${direction})`);
+
+      // Disabled canvas -> NO per-node stop button even if child status exists
+      const storeOff = new Map();
+      const cOff = loadClientTestExports(storeOff, stateFixture);
+      storeOff.set(cOff.storageKey('lang'), lang);
+      storeOff.set(cOff.storageKey(sid), JSON.stringify({ enabled: false, direction, nodes, edges }));
+      const disabledTree = cOff.WorkflowCanvas({ sessionId: sid });
+      const disabledStops = all(disabledTree).filter((el) => el.props && el.props['data-stop-node']);
+      assert.equal(disabledStops.length, 0, `disabled canvas renders zero node stop buttons (${lang}/${direction})`);
+    }
+  }
+});
+
+test('user-stopped nodes display Stopped (not Failed) and condition cards omit redundant green verdict chip when matched', () => {
+  const all = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((n) => all(n, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((ch) => all(ch, out));
+    return out;
+  };
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return Array.isArray(node.children) ? node.children.map(textOf).join('') : '';
+  };
+
+  for (const lang of ['zh', 'en']) {
+    const sid = 's-stopped-verdict-' + lang;
+    const nodes = [
+      { id: 'lead', kind: 'lead', label: 'Lead', task: 'run', x: 0, y: 0 },
+      { id: 'a', kind: 'agent', label: 'A', role: 'r1', x: 260, y: 0 },
+      { id: 'c_ok', kind: 'condition', label: 'GateOK', role: 'check', x: 520, y: 0 },
+      { id: 'c_err', kind: 'condition', label: 'GateErr', role: 'check2', x: 520, y: 200 },
+      { id: 'd', kind: 'agent', label: 'D', role: 'r2', x: 780, y: 0 },
+    ];
+    const edges = [
+      { id: 'e1', from: 'lead', to: 'a', type: 'prompt' },
+      { id: 'e2', from: 'a', to: 'c_ok', type: 'prompt' },
+      { id: 'e3', from: 'c_ok', to: 'd', type: 'prompt', branch: 'true' },
+      { id: 'e4', from: 'lead', to: 'c_err', type: 'prompt' },
+    ];
+    const store = new Map();
+    const c = loadClientTestExports(store, {
+      statusById: { a: 'running' }, // even if catalog still lags as running, .run.json stopped wins
+      runsById: { a: { childId: 'kid-a', label: 'A#a' } },
+      runState: {
+        status: 'running',
+        summary: {
+          status: 'running',
+          nodes: [{ id: 'a', status: 'stopped', reason: 'stopped-by-user' }],
+        },
+        decisions: {
+          c_ok: { id: 'c_ok', branch: 'true', branches: ['true'], branchLabels: ['通过'], pass: true, reason: 'ok' },
+          c_err: { id: 'c_err', branch: '', branches: [], branchLabels: [], pass: false, failed: true, reason: 'boom' },
+        },
+      },
+    });
+    store.set(c.storageKey('lang'), lang);
+    store.set(c.storageKey(sid), JSON.stringify({ enabled: true, direction: 'lr', nodes, edges }));
+    const tree = c.WorkflowCanvas({ sessionId: sid });
+    const cards = new Map(all(tree).filter((el) => el.props && el.props['data-node']).map((el) => [el.props['data-node'], el]));
+
+    // User-stopped node 'a' displays '已终止' / 'Stopped', NOT '失败' / 'Failed', and hides stop button
+    const cardAText = textOf(cards.get('a'));
+    assert.ok(cardAText.includes(c.I18N[lang].stStopped), `stopped node shows stStopped (${lang})`);
+    assert.ok(!cardAText.includes(c.I18N[lang].stFailed), `stopped node does not show stFailed (${lang})`);
+    assert.equal(all(cards.get('a')).find((el) => el.props && el.props['data-stop-node']), undefined);
+
+    // Matched condition 'c_ok' omits redundant bottom verdict chip
+    const verdictOk = all(cards.get('c_ok')).find((el) => el.props && el.props.style?.position === c.S.verdictChip.position && el.props.style?.top === c.S.verdictChip.top);
+    assert.equal(verdictOk, undefined, `matched condition omits redundant bottom verdict chip (${lang})`);
+
+    // Failed condition 'c_err' still displays bottom verdict chip so user can inspect error reason
+    const verdictErr = all(cards.get('c_err')).find((el) => el.props && el.props.style?.top === c.S.verdictChip.top && el.props.style?.left === c.S.verdictChip.left);
+    assert.ok(verdictErr, `failed condition retains verdict chip (${lang})`);
+  }
+});
+
+test('stale stoppedByUserIds from Run #1 never masks Run #2 running node, stopped condition returns null verdict, and EN markdown uses Stopped', () => {
+  const all = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((n) => all(n, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((ch) => all(ch, out));
+    return out;
+  };
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return Array.isArray(node.children) ? node.children.map(textOf).join('') : '';
+  };
+
+  // 1) conditionVerdictSummary returns null for stopped condition (never 'No match')
+  assert.equal(client.conditionVerdictSummary({ id: 'c1', branches: [], failed: false, stopped: true }, 'zh'), null);
+  assert.equal(client.conditionVerdictSummary({ id: 'c1', branches: [], failed: false, stopped: true }, 'en'), null);
+
+  // 2) formatRunSummaryMarkdown renders 'Stopped' for node status 'stopped' in EN (not 'Halted')
+  const view = client.buildRunSummaryView({
+    runState: {
+      status: 'done',
+      summary: {
+        status: 'done',
+        startedAt: 1000,
+        endedAt: 2000,
+        nodes: [{ id: 'a', label: 'A', kind: 'agent', status: 'stopped', reason: 'stopped-by-user', durationMs: 500, runs: 1 }],
+      },
+    },
+    nodes: [{ id: 'lead', kind: 'lead', task: 't' }, { id: 'a', kind: 'agent', label: 'A' }],
+    runsById: {},
+  });
+  const mdEn = client.formatRunSummaryMarkdown(view, 'en');
+  assert.ok(mdEn.includes('| Stopped |'), 'EN markdown table renders Stopped for user-stopped node');
+
+  // 3) Stale Run #1 terminal `.run.json` with stopped node 'a' must NOT mask Run #2 when 'a' is running again
+  const sid = 's-run2-unmask';
+  const nodes = [
+    { id: 'lead', kind: 'lead', label: 'Lead', task: 'run', x: 0, y: 0 },
+    { id: 'a', kind: 'agent', label: 'A', role: 'r1', x: 260, y: 0 },
+  ];
+  const edges = [{ id: 'e1', from: 'lead', to: 'a', type: 'prompt' }];
+  const store = new Map();
+  const c = loadClientTestExports(store, {
+    statusById: { a: 'running' },
+    runsById: { a: { childId: 'kid-a-run2', label: 'A#a' } },
+    runState: {
+      status: 'done',
+      summary: {
+        status: 'done',
+        nodes: [{ id: 'a', status: 'stopped', childId: 'kid-a-run1', reason: 'stopped-by-user' }],
+      },
+    },
+  });
+  store.set(c.storageKey('lang'), 'en');
+  store.set(c.storageKey(sid), JSON.stringify({ enabled: true, direction: 'lr', nodes, edges }));
+  const tree = c.WorkflowCanvas({ sessionId: sid });
+  const cardA = all(tree).find((el) => el.props && el.props['data-node'] === 'a');
+  assert.ok(textOf(cardA).includes(c.I18N.en.stRunning), 'Run #2 running node is not masked by stale Run #1 stopped status');
+  assert.ok(all(cardA).find((el) => el.props && el.props['data-stop-node'] === 'a'), 'Run #2 running node exposes stop button');
 });

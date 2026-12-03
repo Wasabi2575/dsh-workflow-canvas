@@ -69,7 +69,7 @@ Output socket colour indicates the channel type:
 ### 3. Per-node settings
 
 Every subagent node can be configured independently:
-- **Model & Reasoning**: Assign different models and effort levels per step.
+- **Model & Reasoning**: Assign different models and effort levels per step. The model dropdown **syncs live with DSH Settings**, automatically resets incompatible reasoning effort when switching models, and retries once with default effort if a provider rejects `UNSUPPORTED_REASONING_EFFORT`.
 - **Scope**: `standard` (all tools) or `minimal` (read-only thinking). *Bounded by the main chat's permission mode.*
 - **Fallback**: Retries once on another model when the primary model fails.
 - **Memory**: Reuses a past child session across runs and restarts, with a dropdown to pick **Latest** or a specific run.
@@ -84,7 +84,7 @@ Drop a **Condition** node anywhere in the graph to route downstream automaticall
 
 - Supports default binary **`Yes / No`**, multi-way **`switch/case`** via **`+ Case`** (e.g. `Pass / Minor Fix / Rewrite`), and **`Single / Multi`** match modes.
 - Unchosen branches are pruned automatically without spawning; if zero branches match or the condition node itself fails, it never guesses — it skips intermediate branches and hands off to the nearest downstream Lead.
-- Once judged, a compact verdict pill appears right under the condition card (click to inspect the full verdict reason), while unchosen branch edges and skipped nodes dim automatically.
+- Once judged, matched branch boxes highlight green directly on the condition card while unchosen branch edges and skipped nodes dim automatically; if a condition fails or matches zero branches, a warning verdict pill appears under the card (click to inspect the full reason).
 - **Controlled retry loops (`↺`)**:
   - **Two ways to create**: Select one or more connected nodes → right-click **`↺ Create loop`** (auto-inserts a lightweight condition gate if the tail is a regular subagent), or drag a condition branch wire directly back to a strict ancestor node.
   - **Clear visuals, live progress & free limit control**: Loop members get a color-coded outer dashed outline & `↺` badge (never clashing with running/done/failed borders), connected by an outer bypass rail; idle midpoint pills show **`↺ ×3`** (click to adjust max retries `1–10` or remove the loop), switching immediately during Round 1 to live **`↺ 0/N`** progress (hover for dual-metric `Round R/T (k/N retries)`), highlighting red **`↺ Exhausted N/N`** on circuit-break, and staying consistent across pills, node badges, Run Summary, and `canvas_workflow`'s `loops` payload (preserving final counts after stop or completion).
@@ -106,7 +106,7 @@ Press **`● ON`** at the top-left of the canvas, then either click **`▶ Run`*
 
 - If the entry Lead's task is blank, `▶ Run` stays disabled with a hint and you can still send your chat message directly as `task`.
 - At an intermediate **Lead** node, the canvas shows **`⏸ Ready`** (and Entry Lead shows `⏸ Awaiting Lead`) while handing control to chat; **while paused, you can edit, add, or rewire downstream nodes/prompts/models** (manually or via `canvas_patch`) — completed upstream outputs stay cached and your updated downstream applies immediately once you reply to resume.
-- **Unified `⏹ Stop` button**: Always visible beside `● ON` (muted when idle; lights up red alongside a compact `⏹` button on the Entry Lead card whenever a run is active or paused at **`⏸ Awaiting Lead`**) — clicking it immediately cancels the root turn, interrupts all live subagents, clears any Lead pause, and preserves completed-node cache (you can also ask in chat to cancel via `canvas_workflow({ cancel: true })`).
+- **Unified `⏹ Stop` & surgical per-node `⏹` stop**: Always visible beside `● ON` (stays muted while idle or disabled so unrelated main-chat turns never light up Stop or the Entry Lead card; lights up red alongside a compact `⏹` on the Entry Lead card whenever an enabled run is active or paused at **`⏸ Awaiting Lead`**) — clicking it immediately cancels the root turn, interrupts all live subagents, clears any Lead pause, and preserves completed-node cache (you can also ask in chat to cancel via `canvas_workflow({ cancel: true })`). When only one node stalls in a parallel graph, click the compact red **`⏹`** beside that node's **`● Running ↗`** badge (or right-click **`⏹ Stop this node`**) to interrupt only that node and mark it neutral gray **`Stopped`** (not red `Failed`): its non-Lead downstream skips cleanly while **parallel sibling branches keep running and save their cache** for `retryFailed`.
 - **Zero-token Run Summary**: A compact bottom-left summary pill stays visible (muted gray before the first run, lighting up live once a run starts; also under `⋯ → 📊 Run summary`) and displays live elapsed time, per-node duration bars, fallback/session-continuation tags, condition verdicts, and round-by-round loop retry history, with one-click node focus, child-chat jump (`↗`), and **Copy Markdown** export — computed purely from local `.run.json` telemetry with zero extra LLM calls or prompt tokens.
 - Re-running in the same chat supports `reset: true`; if any node has saved **Memory**, the agent confirms whether to keep memory or clear it (`clearMemory: true`).
 
@@ -116,7 +116,7 @@ Press **`● ON`** at the top-left of the canvas, then either click **`▶ Run`*
 
 ### 6. Inspect live subagent runs
 
-Active nodes glow blue with animated flow wires and turn green when done. **Click the status badge (`Running ↗` / `Done ↗`) at the bottom-left of any subagent node** to open its conversation pane:
+Active nodes glow blue with animated flow wires and turn green when done (individually stopped nodes show neutral gray **`Stopped`**, while real errors turn red **`Failed`**). **Click the status badge (`Running ↗` / `Done ↗`) at the bottom-left of any subagent node** to open its conversation pane:
 
 ![Parallel execution and clicking straight into a subagent chat](docs/images/parallel-and-inspect.gif)
 
@@ -143,12 +143,12 @@ Active nodes glow blue with animated flow wires and turn green when done. **Clic
 | Right-click node / edge / canvas | Context menu (edit role, manage refs, insert node on wire, create loop, add nodes, layout, undo/redo) |
 | Right-drag across wires | Cut links (activates at ≥ 6px drag without conflicting with context menu; toggle under `⋯`) |
 | Toolbar `↶ / ↷` / `Ctrl+Z` / `Ctrl+Shift+Z` (`Ctrl+Y`) / `Esc` | Undo / redo (covers structural edits, node drags & layout flips) / close popups |
-| `⋯` menu | Undo, Fit, Import / Copy JSON (preserves direction), Auto layout, Clear canvas, Visual effects, Max parallel, Language, Shortcuts |
+| `⋯` menu | Undo, Fit, 📊 Run summary, Import / Copy JSON (preserves direction), Auto layout, Clear canvas, Right-drag cut toggle, Visual effects, Max parallel, Language (Auto / 中文 / EN), Shortcuts |
 
 ## Presets, sharing & limits
 
 - **Presets & cross-session reuse**: Click `☰ Presets` to save the current canvas (including its horizontal/vertical layout direction) — **already-open sessions stay in sync live** with a manual `↻` refresh button — or load one of the 5 starter templates (including conditional branching & retry loop, adapting to the active layout direction) and **New blank canvas**. Custom presets live in browser storage — use `⋯ → ⇧ Copy JSON` and `⇩ Import` to share across devices.
-- **Partial resume & concurrency**: If a mid-flow node fails, call `retryFailed: true` or `fromNodes` to reuse succeeded outputs and re-run only the failed segment and its downstream; adjust max concurrency (1 / 2 / 4 / 6 / 8, default 4) under `⋯`.
+- **Partial resume & concurrency**: If a mid-flow node fails or is stopped individually, call `retryFailed: true` or `fromNodes` to inherit the prior run's effective task & constraints, reuse succeeded outputs, and re-run only the failed/stopped segment and its downstream (changing the task automatically invalidates stale cache); adjust max concurrency (1 / 2 / 4 / 6 / 8, default 4) under `⋯`.
 - **How this differs from other canvas plugins**: Designed as a **zero-dependency, ultra-lightweight native sidebar canvas** (one-click npm install) focused on everyday **multi-subagent DAGs + conditional routing + controlled retry loops + conversation Lead gates**; for `ctx.workflows` low-level tool pipelines, see [`@piedpiper911/dsh-workflow-canvas`](https://github.com/PiedPiper911/dsh-workflow-canvas); for a full-featured heavy orchestration platform with cron scheduling, local-embedding organizational memory, and standalone REST API hosting, see [`GZX2211/dsh-Visual-Workflow`](https://github.com/GZX2211/dsh-Visual-Workflow).
 - **Limits**: Per-node `Scope` only narrows tools within the main chat's permission/sandbox ceiling.
 

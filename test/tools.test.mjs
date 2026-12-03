@@ -305,7 +305,7 @@ test('agent strong context, canvas_inspect render, and Lead render reflect loops
   const activeCtx = buildActiveCanvasContext(sid);
   assert.ok(activeCtx.includes('1 条受控回环'), 'active context informs agent of controlled loops');
   assert.ok(activeCtx.includes('全局参考 ×1'), 'active context informs agent of global refs');
-  assert.ok(activeCtx.includes('参考清单、条件分支、回环'), 'active context includes new edit items');
+  assert.ok(activeCtx.includes('canvas_workflow') && activeCtx.includes('canvas_preset'), 'active context gives concise default routing & mismatch guidance');
 
   // 2) canvas_inspect render shows global refs and loop edge badge
   const inspectVal = tools.get('canvas_inspect').execute({}, { agent: { id: sid } });

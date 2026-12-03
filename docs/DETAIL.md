@@ -78,31 +78,11 @@ node positions survive.
 
 ## Running
 
-Subagent nodes run in an event-driven concurrency pool (default 4, configurable
-1–8 via `⋯` or `maxParallel`) via `canvas_workflow`, which supports `task`
-(override the entry task for template reuse), `reset: true` (discard a paused
-run), `cancel: true` (cleanly stop an active or paused `need-lead` run),
-`retryFailed: true` / `fromNodes` (reuse succeeded nodes and re-run only
-failed/target segments plus downstream), and `clearMemory: true` (forget saved
-`keepSession` memories). While enabled, a per-session runtime context notifies
-the agent automatically. While running or paused at an intermediate Lead node,
-a unified **`⏹ Stop`** button stays visible beside `● ON` (muted when idle, lighting up red alongside a compact `⏹` on the Entry Lead card while running or paused at an intermediate Lead) to interrupt all running subagents, cancel the root turn, and clear any
-Lead pause via `/canvas-stop`. Intermediate Lead nodes pause with
-`status: "need-lead"` and report `decisions` / `branchSkipped` / `failed` /
-`emptyOutputs` / `loops` plus `session` handovers and merged `refs` (editing
-downstream nodes/edges while paused via sidebar sync or `canvas_patch` keeps
-completed upstream outputs and applies immediately on resume, whereas editing
-completed upstream nodes, entry `task`, global `refs`, preset, or deleting the
-waiting Lead resets to `idle`); a terminal Lead
-completes directly with `status: "done"` and `finalLead`. Once a run begins,
-loop bypass pills and member corner badges immediately track live retry/round
-progress from Round 1 (`↺ 0/N`, red `↺ Exhausted N/N` on circuit-break, retained
-after stop/completion). A compact bottom-left **Summary** pill stays visible
-(muted gray before the first run, lighting up live once execution begins; also
-under `⋯ → 📊 Run summary`) to display elapsed time, per-node duration bars,
-fallback/session-continuation badges, condition verdicts, and round-by-round
-loop progress with node focus, child-chat jump, and Markdown copy — computed
-strictly from `.run.json` telemetry with zero extra tokens.
+- **Event-driven concurrency & task-aware partial resume**: `canvas_workflow` runs subagents in a dynamic concurrency pool (default 4, configurable 1–8 via `⋯` or `maxParallel`), supporting `task` (override the entry task), `reset: true`, `cancel: true`, `retryFailed: true` / `fromNodes` (automatically inheriting the prior run's effective task & constraints while reusing succeeded cache, and discarding stale cache if the task changes), and `clearMemory: true`. While enabled, a compact per-session runtime context routes tasks to the canvas automatically.
+- **Unified & surgical per-node `⏹ Stop` (disabled-canvas isolated)**: A **`⏹ Stop`** button stays visible beside `● ON` (muted while idle or disabled so unrelated main-chat turns never light up Stop or the Entry Lead card; lights up red alongside a compact `⏹` on Entry Lead when an enabled run is active or paused) to interrupt all subagents, cancel the root turn, and clear Lead pauses via `/canvas-stop`. To stop only one stalled node, click the compact red **`⏹`** beside its `● Running ↗` badge (or right-click **`⏹ Stop this node`** → `/canvas-stop <nodeId>`): it marks neutral gray **`Stopped`**, prunes non-Lead exclusive downstream, and lets parallel sibling branches finish and save cache for `retryFailed`.
+- **Lead gates & paused hot-edits**: Intermediate Lead nodes pause with `status: "need-lead"` and report `decisions`, `branchSkipped`, `failed`, `emptyOutputs`, `loops`, `sessions`, and merged `refs`. Editing downstream nodes/edges while paused (via sidebar sync or `canvas_patch`) preserves completed upstream outputs and applies immediately on resume; editing completed upstream nodes, entry `task`, global `refs`, preset, or deleting the waiting Lead resets cleanly to `idle`. Terminal Leads complete directly with `status: "done"` and `finalLead`.
+- **Live retry loops & zero-token Run Summary**: Loop bypass pills and member corner badges track live retry/round progress from Round 1 (`↺ 0/N`, red `↺ Exhausted N/N` on circuit-break, retained after stop/completion). A bottom-left **Summary** pill (also under `⋯ → 📊 Run summary`) displays elapsed time, per-node duration bars, fallback/session badges, condition verdicts, and loop history with node focus, child-chat jump, and Markdown export — rendered strictly from local `.run.json` telemetry with zero extra tokens.
+- **Live model catalog & error recovery**: Node model dropdowns sync live with DSH Settings (`modelDirectories`, falling back to `modelCatalog()`), clear incompatible `reasoning` effort on model switch, extract real `turn/end.reason.error` details via `sessionQuery`, and auto-retry once with default effort on `UNSUPPORTED_REASONING_EFFORT`.
 
 ## Memory
 

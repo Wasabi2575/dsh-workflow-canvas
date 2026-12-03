@@ -222,7 +222,7 @@ window.__ModuleLoader__.load({
         sep: ': ', on: '开', off: '关', none: '无',
         scopeMinimal: 'minimal（只读思考）', scopeStandard: 'standard（全部工具）',
         fallbackModel: '备用',
-        stPending: '未执行', stRunning: '进行中', stDone: '已完成', stFailed: '失败',
+        stPending: '未执行', stRunning: '进行中', stDone: '已完成', stFailed: '失败', stStopped: '已终止',
         stOrphan: '未连通', stLead: '由对话执行', stLeadReady: '待拍板',
         presetEmpty: '保存后可在任意新对话一键载入', del: '删除这个预设',
         presetSaveTitle: '保存当前画布（可在新会话一键载入）',
@@ -283,7 +283,7 @@ window.__ModuleLoader__.load({
         helpTipPan: '中键或 Space + 拖拽平移，滚轮缩放',
         helpTipUndo: '撤销 / 重做（含移动与横竖排切换），Esc 关闭弹窗',
         helpTipInspectKey: '状态 / 复盘',
-        helpTipInspect: '点子代理状态胶囊 ↗ 直达真实子对话；左下角复盘零 Token 查看耗时与分支',
+        helpTipInspect: '点状态胶囊 ↗ 打开子对话，运行中点旁边的 ⏹ 可单独终止该节点（不影响并行分支）；左下角复盘零 Token 查看耗时与分支',
         helpOpenShortcuts: '⌨ 自定义快捷键…',
         openChat: '会话',
         tipOpenRun: '点击打开该子代理的对话记录',
@@ -312,6 +312,10 @@ window.__ModuleLoader__.load({
         stopSent: '已发送终止指令',
         stopWaitingDone: '已结束等待拍板并终止流程',
         stopFailed: '终止请求失败',
+        stopNodeTip: '仅终止此节点（不影响其他并行分支）',
+        stopNodeSent: '已发送单节点终止指令',
+        stopNodeFailed: '单节点终止失败',
+        ctxStopNode: '⏹ 终止此节点',
         presetDirTB: '竖',
         presetDirLR: '横',
         runStarted: '已向当前会话发起画布执行',
@@ -494,7 +498,7 @@ window.__ModuleLoader__.load({
         sep: ': ', on: 'on', off: 'off', none: 'none',
         scopeMinimal: 'minimal (read-only thinking)', scopeStandard: 'standard (all tools)',
         fallbackModel: 'Fallback',
-        stPending: 'Pending', stRunning: 'Running', stDone: 'Done', stFailed: 'Failed',
+        stPending: 'Pending', stRunning: 'Running', stDone: 'Done', stFailed: 'Failed', stStopped: 'Stopped',
         stOrphan: 'Unlinked', stLead: 'Runs in chat', stLeadReady: 'Ready',
         presetEmpty: 'Saved canvases appear here in every new chat', del: 'Delete this preset',
         presetSaveTitle: 'Save current canvas (reuse in any new chat)',
@@ -555,7 +559,7 @@ window.__ModuleLoader__.load({
         helpTipPan: 'Middle-drag or Space + drag to pan; scroll wheel to zoom',
         helpTipUndo: 'Undo / redo (including drags & layout flips); Esc closes popups',
         helpTipInspectKey: 'Chat / Stats',
-        helpTipInspect: 'Click a subagent badge ↗ to open its chat; bottom-left Summary shows zero-token timings',
+        helpTipInspect: 'Click status badge ↗ to open its chat, or ⏹ beside Running to stop only that node; bottom-left Summary shows zero-token timings',
         helpOpenShortcuts: '⌨ Customize shortcuts…',
         openChat: 'Chat',
         tipOpenRun: 'Click to open this subagent conversation',
@@ -584,6 +588,10 @@ window.__ModuleLoader__.load({
         stopSent: 'Stop signal sent',
         stopWaitingDone: 'Cancelled awaiting Lead gate',
         stopFailed: 'Failed to stop workflow',
+        stopNodeTip: 'Stop this node only (keeps parallel branches running)',
+        stopNodeSent: 'Node stop signal sent',
+        stopNodeFailed: 'Failed to stop node',
+        ctxStopNode: '⏹ Stop this node',
         presetDirTB: 'V',
         presetDirLR: 'H',
         runStarted: 'Workflow run queued in this chat',
@@ -1156,6 +1164,18 @@ window.__ModuleLoader__.load({
         background: C.elevated, color: C.text, cursor: 'pointer', pointerEvents: 'auto',
         zIndex: 7, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '3px',
         outline: 'none', fontWeight: 500,
+      },
+      statusRow: {
+        position: 'absolute', left: '10px', bottom: '4px', zIndex: 7,
+        display: 'inline-flex', alignItems: 'center', gap: '4px',
+        pointerEvents: 'none',
+      },
+      nodeStopBtn: {
+        fontSize: '10px', lineHeight: '14px', padding: '1px 6px', borderRadius: '999px',
+        border: '1px solid rgba(229,83,75,0.65)', background: 'rgba(229,83,75,0.12)',
+        color: '#e5534b', cursor: 'pointer', pointerEvents: 'auto', zIndex: 8,
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        outline: 'none', fontWeight: 600, flex: '0 0 auto',
       },
 
       fieldModel: { position: 'absolute', left: '10px', right: '10px', top: '35px', height: '22px', display: 'flex', alignItems: 'center', gap: '6px' },
@@ -1836,6 +1856,7 @@ window.__ModuleLoader__.load({
     /** Format a compact verdict pill for a condition node decision snapshot. */
     function conditionVerdictSummary(decision, lang) {
       if (!decision || typeof decision !== 'object') return null;
+      if (decision.stopped) return null;
       const en = lang === 'en';
       if (decision.failed) {
         return {
@@ -1863,6 +1884,16 @@ window.__ModuleLoader__.load({
     /** Compute the Entry Lead "▶ Run" button state, label, disabled flag, and tooltip. */
     function entryRunButtonState({ enabled, task, sessionRunning, waitingLead, triggering, lang }) {
       const en = lang === 'en';
+      if (!enabled) {
+        return {
+          state: 'disabled',
+          disabled: true,
+          label: en ? '▶ Run' : '▶ 运行',
+          title: en
+            ? 'Turn on ● ON in the top-left corner to enable this canvas first'
+            : '请先点亮左上角 ● ON 启用画布',
+        };
+      }
       if (sessionRunning || triggering) {
         return {
           state: 'running',
@@ -1886,16 +1917,6 @@ window.__ModuleLoader__.load({
             : '当前停在中间 Lead' + (wName ? '「' + wName + '」' : '') + '，请先在聊天室回复拍板继续',
         };
       }
-      if (!enabled) {
-        return {
-          state: 'disabled',
-          disabled: true,
-          label: en ? '▶ Run' : '▶ 运行',
-          title: en
-            ? 'Turn on ● ON in the top-left corner to enable this canvas first'
-            : '请先点亮左上角 ● ON 启用画布',
-        };
-      }
       if (!String(task || '').trim()) {
         return {
           state: 'disabled',
@@ -1917,10 +1938,11 @@ window.__ModuleLoader__.load({
     }
 
     /** Compute unified Stop button state across idle, running & waitingLead modes. */
-    function stopButtonState({ sessionRunning, runningNodesCount, waitingLead, triggering, stopping, lang }) {
+    function stopButtonState({ enabled, sessionRunning, runningNodesCount, waitingLead, triggering, stopping, lang }) {
       const en = lang === 'en';
-      const hasRunning = Boolean(sessionRunning || triggering || Number(runningNodesCount) > 0);
-      const hasWaiting = Boolean(waitingLead);
+      const canvasEnabled = enabled !== false;
+      const hasRunning = Boolean((canvasEnabled && (sessionRunning || triggering)) || Number(runningNodesCount) > 0);
+      const hasWaiting = Boolean(canvasEnabled && waitingLead);
       if (!hasRunning && !hasWaiting) {
         return {
           visible: true,
@@ -2285,6 +2307,7 @@ window.__ModuleLoader__.load({
         if (st === 'reused') return dict.runSummaryReused;
         if (st === 'running') return dict.runStRunning;
         if (st === 'waiting' || st === 'need-lead') return dict.runStWaiting;
+        if (st === 'stopped') return dict.stStopped;
         if (st === 'halted') return dict.runStHalted;
         if (st === 'failed') return dict.runStFailed;
         if (st === 'empty') return dict.runStEmpty;
@@ -4143,6 +4166,9 @@ window.__ModuleLoader__.load({
       const skipDirtyOnce = useRef(false);
       const syncAfterRemoteRef = useRef(false);
       const staleChildIds = useRef(new Set());
+      const stoppedChildByNodeRef = useRef({});
+      const liveModelDirRef = useRef(false);
+      const pollWakeRef = useRef(null);
 
       // Debounce localStorage persistence so high-frequency node drags & typing do not
       // synchronously serialize JSON on every pointer pixel; skip initial mount write
@@ -4251,44 +4277,123 @@ window.__ModuleLoader__.load({
         if (!enabled) setStatusById({});
       }, [enabled]);
 
-      useEffect(() => {
-        let alive = true;
+      const flattenModelGroups = (groups) => {
+        const flat = [];
+        for (const group of (Array.isArray(groups) ? groups : [])) {
+          for (const model of (group && Array.isArray(group.models) ? group.models : [])) {
+            flat.push({
+              provider: group.id,
+              providerName: group.name,
+              model: model.id,
+              modelName: model.name,
+              efforts: (model.reasoning && model.reasoning.efforts) || [],
+              defaultEffort: model.reasoning && model.reasoning.defaultEffort,
+            });
+          }
+        }
+        return flat;
+      };
+
+      const fetchRemoteModelCatalog = (isAlive) => {
         const remote = hostCtx && hostCtx.remote && hostCtx.remote.session;
         if (!remote || typeof remote.modelCatalog !== 'function') {
-          setModelsLoading(false);
-          return undefined;
+          if (isAlive()) setModelsLoading(false);
+          return;
         }
         remote.modelCatalog().then((res) => {
-          if (!alive || !res || !res.ok) return;
-          const flat = [];
-          for (const group of (res.value && res.value.groups) || []) {
-            for (const model of group.models || []) {
-              flat.push({
-                provider: group.id,
-                providerName: group.name,
-                model: model.id,
-                modelName: model.name,
-                efforts: (model.reasoning && model.reasoning.efforts) || [],
-                defaultEffort: model.reasoning && model.reasoning.defaultEffort,
-              });
-            }
-          }
+          if (!isAlive() || !res || !res.ok) return;
+          const flat = flattenModelGroups(res.value && res.value.groups);
           cachedModels = flat;
           setModels(flat);
         }).catch(() => {}).finally(() => {
-          if (alive) setModelsLoading(false);
+          if (isAlive()) setModelsLoading(false);
         });
-        return () => { alive = false; };
-      }, []);
+      };
+
+      useEffect(() => {
+        let alive = true;
+        const isAlive = () => alive;
+        // Prefer DSH's reactive `modelDirectories` service (no hard inject) so edits
+        // to provider model lists in DSH Settings sync live into every canvas dropdown.
+        let unsubDir = null;
+        liveModelDirRef.current = false;
+        try {
+          const mdSvc = hostCtx && typeof hostCtx.get === 'function' ? hostCtx.get('modelDirectories') : null;
+          const dir = (mdSvc && sessionId && typeof mdSvc.directoryFor === 'function')
+            ? mdSvc.directoryFor(sessionId)
+            : null;
+          if (dir && dir.store && typeof dir.store.getSnapshot === 'function') {
+            const applySnap = () => {
+              if (!alive) return;
+              try {
+                const snap = dir.store.getSnapshot();
+                if (snap && Array.isArray(snap.groups)) {
+                  const flat = flattenModelGroups(snap.groups);
+                  if (flat.length > 0 || !snap.pending) {
+                    cachedModels = flat;
+                    setModels(flat);
+                  }
+                }
+                if (!snap || !snap.pending) setModelsLoading(false);
+              } catch (_e) { /* ignore transient store error */ }
+            };
+            applySnap();
+            if (typeof dir.store.subscribe === 'function') {
+              unsubDir = dir.store.subscribe(applySnap);
+              liveModelDirRef.current = typeof unsubDir === 'function';
+            }
+          }
+        } catch (_e) {
+          unsubDir = null;
+          liveModelDirRef.current = false;
+        }
+        // Fallback for older hosts or sessions not yet registered in `modelDirectories`.
+        if (!unsubDir) fetchRemoteModelCatalog(isAlive);
+        return () => {
+          alive = false;
+          liveModelDirRef.current = false;
+          if (typeof unsubDir === 'function') {
+            try { unsubDir(); } catch (_e) { /* ignore */ }
+          }
+        };
+      }, [sessionId]);
 
       useEffect(() => {
         if (!openModelFor) return undefined;
+        let alive = true;
+        // Refresh catalog on dropdown open when we do not hold a live `modelDirectories`
+        // subscription (older hosts or sessions that hydrated after initial mount).
+        if (!liveModelDirRef.current) {
+          let syncedFromDir = false;
+          try {
+            const mdSvc = hostCtx && typeof hostCtx.get === 'function' ? hostCtx.get('modelDirectories') : null;
+            const dir = (mdSvc && sessionId && typeof mdSvc.directoryFor === 'function')
+              ? mdSvc.directoryFor(sessionId)
+              : null;
+            if (dir && dir.store && typeof dir.store.getSnapshot === 'function') {
+              const snap = dir.store.getSnapshot();
+              if (snap && Array.isArray(snap.groups)) {
+                const flat = flattenModelGroups(snap.groups);
+                if (flat.length > 0 || !snap.pending) {
+                  cachedModels = flat;
+                  setModels(flat);
+                  setModelsLoading(false);
+                  syncedFromDir = true;
+                }
+              }
+            }
+          } catch (_e) { /* fall back to remote modelCatalog */ }
+          if (!syncedFromDir) fetchRemoteModelCatalog(() => alive);
+        }
         const onDown = (ev) => {
           if (dropdownRef.current && !dropdownRef.current.contains(ev.target)) setOpenModelFor(null);
         };
         document.addEventListener('mousedown', onDown);
-        return () => document.removeEventListener('mousedown', onDown);
-      }, [openModelFor]);
+        return () => {
+          alive = false;
+          document.removeEventListener('mousedown', onDown);
+        };
+      }, [openModelFor, sessionId]);
 
       const serializeWireComments = (curComments, curNodes) => (Array.isArray(curComments) ? curComments : []).map((c) => {
         const inside = nodesInsideComment(c, curNodes).map((n) => n.id);
@@ -4529,6 +4634,65 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const stoppingNodesRef = useRef({});
+      const [stoppingNodeIds, setStoppingNodeIds] = useState({});
+      const stopSingleNode = async (node) => {
+        if (!node || !node.id || !sessionId) return;
+        const nid = String(node.id);
+        if (stoppingNodesRef.current[nid]) return;
+        stoppingNodesRef.current[nid] = true;
+        setStoppingNodeIds((prev) => ({ ...prev, [nid]: true }));
+        try {
+          const face = sessionFace(sessionId);
+          let sent = false;
+          // 1) Fire `/canvas-stop <nodeId>` first so the backend aborts only this node's
+          //    controller (preventing fallback/transient retries) without touching siblings.
+          if (face && typeof face.command === 'function') {
+            try {
+              const res = await face.command('/canvas-stop ' + nid);
+              if (res && res.ok !== false && (!res.value || res.value.matched !== false)) {
+                sent = true;
+              }
+            } catch (_e) { /* fall through to direct child interrupt */ }
+          }
+          // 2) Best-effort direct child interrupt for THIS node's live child only.
+          const cid = runsById[nid] && runsById[nid].childId ? String(runsById[nid].childId) : '';
+          if (cid) {
+            let remoteSub = null;
+            try {
+              if (hostCtx && typeof hostCtx.get === 'function') remoteSub = hostCtx.get('remote.subagents') || null;
+            } catch (_e) { /* absent */ }
+            if (!remoteSub) {
+              try { remoteSub = (hostCtx && hostCtx.remote && hostCtx.remote.subagents) || null; } catch (_e) { /* absent */ }
+            }
+            if (remoteSub && typeof remoteSub.interruptByUser === 'function') {
+              try {
+                const res = await remoteSub.interruptByUser(cid);
+                if (!res || res.ok !== false) sent = true;
+              } catch (_e) { /* ignore */ }
+            }
+          }
+          if (sent) {
+            stoppedChildByNodeRef.current[nid] = cid;
+            setStatusById((prev) => (prev && prev[nid] === 'running' ? { ...prev, [nid]: 'stopped' } : prev));
+            if (pollWakeRef.current) pollWakeRef.current();
+            flash(t('stopNodeSent') + (node.label ? ': ' + node.label : ''));
+          } else {
+            flash(t('stopNodeFailed'));
+          }
+        } catch (_err) {
+          flash(t('stopNodeFailed'));
+        } finally {
+          delete stoppingNodesRef.current[nid];
+          setStoppingNodeIds((prev) => {
+            if (!prev || !prev[nid]) return prev;
+            const next = { ...prev };
+            delete next[nid];
+            return next;
+          });
+        }
+      };
+
       // Sync the moment a user message starts a turn, so this turn's tool call
       // already sees the latest canvas. Falls back to the turn end if the start
       // edge was missed; `dirty` clears on success so only one fires.
@@ -4572,6 +4736,7 @@ window.__ModuleLoader__.load({
 
       /** Mark existing historical subagent sessions as stale before a fresh run. */
       const snapshotStaleCatalog = () => {
+        stoppedChildByNodeRef.current = {};
         try {
           const sessions = hostCtx && hostCtx.sessions;
           if (sessions && sessionId) {
@@ -4633,6 +4798,20 @@ window.__ModuleLoader__.load({
               else nextStatus[nodeId] = 'done';
             }
           }
+          for (const [nid, stoppedCid] of Object.entries(stoppedChildByNodeRef.current || {})) {
+            const latestCid = nextRuns[nid] && nextRuns[nid].childId ? String(nextRuns[nid].childId) : '';
+            if (stoppedCid && latestCid && latestCid !== stoppedCid) {
+              delete stoppedChildByNodeRef.current[nid];
+              continue;
+            }
+            if (nextStatus[nid] === 'done') {
+              delete stoppedChildByNodeRef.current[nid];
+              continue;
+            }
+            if (nextStatus[nid] === 'running' || nextStatus[nid] === 'failed') {
+              nextStatus[nid] = 'stopped';
+            }
+          }
           return { status: nextStatus, runs: nextRuns };
         } catch (_e) {
           return { status: null, runs: null };
@@ -4644,6 +4823,7 @@ window.__ModuleLoader__.load({
       // conversation, so the canvas cannot observe them and must not pretend to.
       useEffect(() => {
         staleChildIds.current = new Set();
+        stoppedChildByNodeRef.current = {};
         const sessions = hostCtx && hostCtx.sessions;
         const face = sessionFace(sessionId);
         if (!sessions || !sessionId || !face || typeof face.subscribe !== 'function') return undefined;
@@ -5254,10 +5434,13 @@ window.__ModuleLoader__.load({
           const cur = nodesRef.current.find((n) => n.id === id);
           if (cur && cur.kind !== 'lead') {
             const prev = lastNodePrefsRef.current || {};
+            const modelChanged = 'model' in patch || 'provider' in patch;
             lastNodePrefsRef.current = {
               provider: 'provider' in patch ? (patch.provider || '') : prev.provider,
               model: 'model' in patch ? (patch.model || '') : prev.model,
-              reasoning: 'reasoning' in patch ? (patch.reasoning || '') : prev.reasoning,
+              reasoning: 'reasoning' in patch
+                ? (patch.reasoning || '')
+                : (modelChanged ? (cur.reasoning || '') : prev.reasoning),
               preset: cur.kind === 'agent' && 'preset' in patch ? (patch.preset || 'standard') : prev.preset,
             };
           }
@@ -6670,7 +6853,6 @@ window.__ModuleLoader__.load({
       const AUTO_CANVAS = true;
       const pollActiveRef = useRef(false);
       pollActiveRef.current = Boolean(enabled || sessionRunning);
-      const pollWakeRef = useRef(null);
       useEffect(() => {
         if ((enabled || sessionRunning) && pollWakeRef.current) {
           pollWakeRef.current();
@@ -7243,7 +7425,15 @@ window.__ModuleLoader__.load({
             style: selectedRow ? { ...S.menuRow, background: C.hover, color: C.accent } : S.menuRow,
             onMouseEnter: (e) => { e.currentTarget.style.background = C.hover; },
             onMouseLeave: (e) => { e.currentTarget.style.background = selectedRow ? C.hover : 'transparent'; },
-            onClick: () => { updateNode(node.id, { provider: m.provider, model: m.model }); setOpenModelFor(null); },
+            onClick: () => {
+              const supported = Array.isArray(m.efforts) && m.efforts.length
+                ? m.efforts.some((ef) => ef && ef.id === node.reasoning)
+                : false;
+              const patch = { provider: m.provider, model: m.model };
+              if (node.reasoning && !supported) patch.reasoning = '';
+              updateNode(node.id, patch);
+              setOpenModelFor(null);
+            },
           }, m.modelName || m.model));
         }
       return h('div', { ref: isOpen ? dropdownRef : undefined, style: { position: 'relative', flex: '1 1 auto', minWidth: 0 } },
@@ -7315,10 +7505,31 @@ window.__ModuleLoader__.load({
       const activeWaitingLead = runState
         ? (runState.waitingLead || null)
         : (leadReadyIds.size > 0 ? { id: Array.from(leadReadyIds)[0] } : null);
+      const decisionsById = (enabled && runState && runState.decisions && typeof runState.decisions === 'object')
+        ? runState.decisions
+        : {};
+      const prunedSet = new Set(enabled && runState && Array.isArray(runState.pruned) ? runState.pruned : []);
+      const stoppedByUserIds = new Set(
+        enabled && runState && runState.summary && Array.isArray(runState.summary.nodes)
+          ? runState.summary.nodes
+            .filter((sn) => {
+              if (!sn || !sn.id) return false;
+              const isStoppedRow = sn.status === 'stopped'
+                || (sn.status === 'failed' && typeof sn.reason === 'string' && sn.reason.startsWith('stopped-by-user'));
+              if (!isStoppedRow) return false;
+              const liveRun = runsById[sn.id];
+              if (sn.childId && liveRun && liveRun.childId && liveRun.childId !== sn.childId) return false;
+              if ((runState.status === 'done' || runState.status === 'halted') && statusById[sn.id] === 'running') return false;
+              return true;
+            })
+            .map((sn) => sn.id)
+          : [],
+      );
       const runningNodesCount = enabled
-        ? Object.values(statusById).filter((s) => s === 'running').length
+        ? Object.entries(statusById).filter(([id, s]) => s === 'running' && !stoppedByUserIds.has(id)).length
         : 0;
       const stopBtn = stopButtonState({
+        enabled,
         sessionRunning,
         runningNodesCount,
         waitingLead: activeWaitingLead,
@@ -7326,11 +7537,6 @@ window.__ModuleLoader__.load({
         stopping,
         lang,
       });
-
-      const decisionsById = (enabled && runState && runState.decisions && typeof runState.decisions === 'object')
-        ? runState.decisions
-        : {};
-      const prunedSet = new Set(enabled && runState && Array.isArray(runState.pruned) ? runState.pruned : []);
       const blockedEdgeSet = new Set(enabled && runState && Array.isArray(runState.blockedEdges) ? runState.blockedEdges : []);
       const loopCountsMap = (enabled && runState && runState.loopCounts && typeof runState.loopCounts === 'object')
         ? runState.loopCounts
@@ -7411,7 +7617,7 @@ window.__ModuleLoader__.load({
         }
         const hasSel = selectedSet.size > 0;
         const linkedToSel = hasSel && (selectedSet.has(edge.from) || selectedSet.has(edge.to));
-        const toRunning = enabled && statusById[edge.to] === 'running';
+        const toRunning = enabled && statusById[edge.to] === 'running' && !stoppedByUserIds.has(edge.to);
         const fromReady = edge.from === 'lead'
           || from.kind === 'lead'
           || statusById[edge.from] === 'done'
@@ -8222,6 +8428,7 @@ window.__ModuleLoader__.load({
             if (st === 'running') return { icon: '●', color: '#2f81f7', label: t('runStRunning') };
             if (st === 'waiting' || st === 'need-lead') return { icon: '⏸', color: '#2f81f7', label: t('runStWaiting') };
             if (st === 'halted') return { icon: '⏹', color: '#e5534b', label: t('runStHalted') };
+            if (st === 'stopped') return { icon: '⏹', color: C.dim, label: t('stStopped') };
             if (st === 'failed') return { icon: '✕', color: '#e5534b', label: t('runStFailed') };
             if (st === 'empty') return { icon: '⚠', color: '#d29922', label: t('runStEmpty') };
             if (st === 'pruned') return { icon: '↷', color: C.dim, label: t('runStPruned') };
@@ -8584,6 +8791,7 @@ window.__ModuleLoader__.load({
               const nonLeadCount = selList.filter((id) => id !== 'lead').length;
               const suffix = nonLeadCount > 1 ? ' ×' + nonLeadCount : '';
               const latestRun = target.kind !== 'lead' ? runsById[target.id] : null;
+              const targetRunning = enabled && target.kind !== 'lead' && !stoppedByUserIds.has(target.id) && statusById[target.id] === 'running';
               const existingLoop = loopGroups.byNode.get(target.id) || null;
               const loopCheck = !existingLoop ? analyzeLoopSelection(nodes, edges, selList) : { ok: false };
               return h('div', {
@@ -8596,6 +8804,7 @@ window.__ModuleLoader__.load({
                 menuRow('refs', t('ctxManageRefs'), () => { setCtxMenu(null); setRefsEditFor(target.id); }),
                 menuRow('group-cm', t('ctxGroupComment'), () => addComment(null, selList), { hint: shortcuts.addComment || '' }),
                 latestRun && menuRow('chat', t('ctxOpenChat'), () => { setCtxMenu(null); openNodeSession(target); }),
+                targetRunning && menuRow('stop-node', t('ctxStopNode'), () => { setCtxMenu(null); stopSingleNode(target); }, { danger: true }),
                 existingLoop && h('div', { style: S.ctxDivider }),
                 existingLoop && menuRow('edit-loop', t('ctxEditLoop'), () => {
                   setCtxMenu(null);
@@ -9261,7 +9470,9 @@ window.__ModuleLoader__.load({
               const hasNoOutgoing = noOutgoingIds.has(node.id);
               const isInactive = isOrphan || isSoloLead || isDeadEnd;
               const isSelected = selectedSet.has(node.id);
-              const nodeStatus = enabled ? statusById[node.id] : undefined;
+              const nodeStatus = enabled
+                ? (stoppedByUserIds.has(node.id) ? 'stopped' : statusById[node.id])
+                : undefined;
               const isLeadReady = leadReadyIds.has(node.id);
               const isLeadDone = leadDoneIds.has(node.id);
               const isRunning = !isLeadKind && nodeStatus === 'running';
@@ -9293,9 +9504,10 @@ window.__ModuleLoader__.load({
               const nodeAttempt = nodeAttemptsMap[node.id] || null;
               const condDecision = isCondKind ? (decisionsById[node.id] || null) : null;
               const verdictInfo = condDecision ? conditionVerdictSummary(condDecision, lang) : null;
+              const showVerdictChip = Boolean(verdictInfo && (verdictInfo.tone === 'failed' || verdictInfo.tone === 'warn'));
               // Lift the whole card to zIndex 40 while any popover or dropdown is open so
               // later-DOM cards below (especially in vertical layout) and loop pills never paint over it.
-              const hasOpenPopover = decisionViewFor === node.id
+              const hasOpenPopover = (showVerdictChip && decisionViewFor === node.id)
                 || refsEditFor === node.id
                 || roleEditFor === node.id
                 || openModelFor === node.id
@@ -9442,22 +9654,76 @@ window.__ModuleLoader__.load({
                       const tipKey = hasNoOutgoing ? (isDeadEnd ? 'tipDeadEnd' : 'tipTerminal') : 'tipNoOutput';
                       const runtimeLabel = isPruned ? t('stPruned')
                         : nodeStatus === 'running' ? t('stRunning')
-                          : nodeStatus === 'failed' ? t('stFailed')
-                            : nodeStatus === 'done' ? t('stDone') : '';
+                          : nodeStatus === 'stopped' ? t('stStopped')
+                            : nodeStatus === 'failed' ? t('stFailed')
+                              : nodeStatus === 'done' ? t('stDone') : '';
                       const warningLabel = t(hasNoOutgoing ? 'stDeadEnd' : 'stNoOutput');
                       const label = warningLabel + (runtimeLabel ? ' · ' + runtimeLabel : '');
-                      return h(latestRun ? 'button' : 'div', {
-                        ...(latestRun ? { type: 'button', onClick: (e) => { e.stopPropagation(); openNodeSession(node); } } : null),
+                      const warnBottom = (direction === 'tb' && !isCondKind) ? '28px' : '5px';
+                      const isNodeStopping = Boolean(stoppingNodeIds[node.id]);
+                      const warnTitle = (runtimeLabel ? t('tipRunState') + runtimeLabel + '\n' : '')
+                        + t(isPruned ? 'tipPruned' : tipKey) + (latestRun ? '\n' + t('tipOpenRun') : '');
+                      if (!isRunning) {
+                        return h(latestRun ? 'button' : 'div', {
+                          ...(latestRun ? { type: 'button', onClick: (e) => { e.stopPropagation(); openNodeSession(node); } } : null),
+                          style: {
+                            ...S.warnChip,
+                            bottom: warnBottom,
+                            ...(latestRun ? { cursor: 'pointer', fontFamily: 'inherit', fontWeight: 'inherit', outline: 'none' } : null),
+                            maxWidth: direction === 'tb' ? 'calc(100% - 20px)' : 'calc(100% - 72px)',
+                          },
+                          title: warnTitle,
+                          onMouseDown: (e) => e.stopPropagation(),
+                        }, '⚠ ', h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, label), latestRun ? ' ↗' : null);
+                      }
+                      return h('div', {
                         style: {
-                          ...S.warnChip,
-                          bottom: (direction === 'tb' && !isCondKind) ? '28px' : '5px',
-                          ...(latestRun ? { cursor: 'pointer', fontFamily: 'inherit', fontWeight: 'inherit', outline: 'none' } : null),
-                          maxWidth: direction === 'tb' ? 'calc(100% - 20px)' : 'calc(100% - 72px)',
+                          position: 'absolute',
+                          left: '10px',
+                          right: (direction === 'tb' || isCondKind) ? '10px' : '64px',
+                          bottom: warnBottom,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          pointerEvents: 'none',
+                          zIndex: 7,
                         },
-                        title: (runtimeLabel ? t('tipRunState') + runtimeLabel + '\n' : '')
-                          + t(isPruned ? 'tipPruned' : tipKey) + (latestRun ? '\n' + t('tipOpenRun') : ''),
-                        onMouseDown: (e) => e.stopPropagation(),
-                      }, '⚠ ', h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, label), latestRun ? ' ↗' : null);
+                      },
+                        h(latestRun ? 'button' : 'div', {
+                          ...(latestRun ? { type: 'button', onClick: (e) => { e.stopPropagation(); openNodeSession(node); } } : null),
+                          style: {
+                            ...S.warnChip,
+                            position: 'static',
+                            left: 'auto',
+                            bottom: warnBottom,
+                            flex: '0 1 auto',
+                            minWidth: 0,
+                            maxWidth: '100%',
+                            pointerEvents: 'auto',
+                            ...(latestRun ? { cursor: 'pointer', fontFamily: 'inherit', fontWeight: 'inherit', outline: 'none' } : null),
+                          },
+                          title: warnTitle,
+                          onMouseDown: (e) => e.stopPropagation(),
+                        }, '⚠ ', h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, label), latestRun ? ' ↗' : null),
+                        h('button', {
+                          type: 'button',
+                          'data-stop-node': node.id,
+                          disabled: isNodeStopping,
+                          style: {
+                            ...S.nodeStopBtn,
+                            position: 'static',
+                            flex: '0 0 auto',
+                            pointerEvents: 'auto',
+                            opacity: isNodeStopping ? 0.55 : 1,
+                            cursor: isNodeStopping ? 'not-allowed' : 'pointer',
+                          },
+                          title: t('stopNodeTip'),
+                          onMouseDown: (e) => e.stopPropagation(),
+                          onMouseEnter: (e) => { if (!isNodeStopping) e.currentTarget.style.background = 'rgba(229,83,75,0.24)'; },
+                          onMouseLeave: (e) => { e.currentTarget.style.background = 'rgba(229,83,75,0.12)'; },
+                          onClick: (e) => { e.stopPropagation(); stopSingleNode(node); },
+                        }, '⏹'),
+                      );
                     })()
                   : (() => {
                       const latestRun = !isLeadKind ? runsById[node.id] : null;
@@ -9469,11 +9735,13 @@ window.__ModuleLoader__.load({
                                 : nodeStatus === 'done' ? '#3fb950' : C.dim;
                       const statusTint = isLeadReady || nodeStatus === 'running'
                         ? 'rgba(47,129,247,0.14)'
-                        : nodeStatus === 'failed'
-                          ? 'rgba(229,83,75,0.14)'
-                          : isDone
-                            ? 'rgba(63,185,80,0.14)'
-                            : 'transparent';
+                        : nodeStatus === 'stopped'
+                          ? 'rgba(140,140,140,0.14)'
+                          : nodeStatus === 'failed'
+                            ? 'rgba(229,83,75,0.14)'
+                            : isDone
+                              ? 'rgba(63,185,80,0.14)'
+                              : 'transparent';
                       const statusLabel = isPruned ? t('stPruned')
                         : isOrphan ? t('stOrphan')
                           : isSoloLead ? t('stSoloLead')
@@ -9481,8 +9749,9 @@ window.__ModuleLoader__.load({
                               : isLeadDone ? t('stDone')
                                 : isLeadKind ? t('stLead')
                                   : nodeStatus === 'running' ? t('stRunning')
-                                    : nodeStatus === 'failed' ? t('stFailed')
-                                      : nodeStatus === 'done' ? t('stDone') : t('stPending');
+                                    : nodeStatus === 'stopped' ? t('stStopped')
+                                      : nodeStatus === 'failed' ? t('stFailed')
+                                        : nodeStatus === 'done' ? t('stDone') : t('stPending');
                       const glyph = nodeStatus === 'running'
                         ? h('span', {
                             className: fxLevel !== 'minimal' ? 'dsh-wc-dot-live' : undefined,
@@ -9490,32 +9759,59 @@ window.__ModuleLoader__.load({
                           })
                         : isLeadReady ? h('span', { className: fxLevel !== 'minimal' ? 'dsh-wc-dot-live' : undefined }, '⏸')
                           : isDone ? '✓'
-                            : nodeStatus === 'failed' ? '✕' : null;
+                            : nodeStatus === 'stopped' ? '⏹'
+                              : nodeStatus === 'failed' ? '✕' : null;
+                      const isNodeStopping = Boolean(stoppingNodeIds[node.id]);
+                      const renderNodeStopBtn = () => h('button', {
+                        type: 'button',
+                        'data-stop-node': node.id,
+                        disabled: isNodeStopping,
+                        style: {
+                          ...S.nodeStopBtn,
+                          opacity: isNodeStopping ? 0.55 : 1,
+                          cursor: isNodeStopping ? 'not-allowed' : 'pointer',
+                        },
+                        title: t('stopNodeTip'),
+                        onMouseDown: (e) => e.stopPropagation(),
+                        onMouseEnter: (e) => { if (!isNodeStopping) e.currentTarget.style.background = 'rgba(229,83,75,0.24)'; },
+                        onMouseLeave: (e) => { e.currentTarget.style.background = 'rgba(229,83,75,0.12)'; },
+                        onClick: (e) => { e.stopPropagation(); stopSingleNode(node); },
+                      }, '⏹');
+                      const rowBottom = (direction === 'tb' && !isCondKind) ? '28px' : '4px';
                       if (latestRun) {
                         const label = enabled ? statusLabel : t('openChat');
                         const color = enabled ? statusColor : C.accent;
                         const bg = enabled && statusTint !== 'transparent' ? statusTint : C.elevated;
-                        return h('button', {
+                        const btnEl = h('button', {
                           type: 'button',
-                          style: { ...S.statusBtn, bottom: (direction === 'tb' && !isCondKind) ? '28px' : '4px', color, background: bg, borderColor: color === C.dim ? C.border : color },
+                          style: {
+                            ...S.statusBtn,
+                            ...(isRunning ? { position: 'static', left: 'auto', bottom: 'auto' } : { bottom: rowBottom }),
+                            color, background: bg, borderColor: color === C.dim ? C.border : color,
+                          },
                           title: t('tipOpenRun'),
                           onMouseDown: (e) => e.stopPropagation(),
                           onMouseEnter: (e) => { e.currentTarget.style.background = C.hover; },
                           onMouseLeave: (e) => { e.currentTarget.style.background = bg; },
                           onClick: (e) => { e.stopPropagation(); openNodeSession(node); },
                         }, enabled ? glyph : null, label, ' ↗');
+                        if (!isRunning) return btnEl;
+                        return h('div', { style: { ...S.statusRow, bottom: rowBottom } }, btnEl, renderNodeStopBtn());
                       }
                       if (!enabled) return null;
-      return h('div', {
+                      const chipBottom = (direction === 'tb' && !isCondKind) ? '28px' : '5px';
+                      const chipEl = h('div', {
                         style: {
                           ...S.statusChip,
-                          bottom: (direction === 'tb' && !isCondKind) ? '28px' : '5px',
+                          ...(isRunning ? { position: 'static', left: 'auto', bottom: 'auto' } : { bottom: chipBottom }),
                           color: statusColor,
                           background: statusTint,
                           border: statusTint !== 'transparent' ? ('1px solid ' + statusColor) : 'none',
                         },
                         title: isLeadReady ? t('tipLeadReady') : (isLeadKind ? t('tipLead') : (isOrphan ? t('tipOrphan') : t('tipStatus'))),
                       }, glyph, statusLabel);
+                      if (!isRunning) return chipEl;
+                      return h('div', { style: { ...S.statusRow, bottom: chipBottom } }, chipEl, renderNodeStopBtn());
                     })(),
                 isEntry
                   ? h('div', { style: S.titleReadonly }, t('leadThis'))
@@ -9749,7 +10045,7 @@ window.__ModuleLoader__.load({
                   onMouseDown: (e) => e.stopPropagation(),
                   onClick: () => deleteNode(node.id),
                 }, '×'),
-                verdictInfo && h('button', {
+                showVerdictChip && h('button', {
                   type: 'button',
                   style: {
                     ...S.verdictChip,
@@ -9763,7 +10059,7 @@ window.__ModuleLoader__.load({
                     setDecisionViewFor(decisionViewFor === node.id ? null : node.id);
                   },
                 }, verdictInfo.text),
-                decisionViewFor === node.id && condDecision && h('div', {
+                showVerdictChip && decisionViewFor === node.id && condDecision && h('div', {
                   style: S.verdictPopover,
                   onMouseDown: (e) => e.stopPropagation(),
                 },

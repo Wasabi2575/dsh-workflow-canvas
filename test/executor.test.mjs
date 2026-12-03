@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, utimesSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply, orderNodes, upstreamOf, downstreamLabels, parsePayload, clipUpstreamOutput, briefFor, normalizeMaxIterations, extractJsonObjects, parseStrictJsonObject, parseStrictConditionJson, parseConditionDecision, clipSafeSlice, withoutEntry, analyzeCanvasWarnings, normalizeCanvas, applyPatch, inspectPlan, syncPresetsCatalog, handleCanvasPreset, sessionIdFromContext, buildActiveCanvasContext, isPermissionFailure, isTransientFailure, safeSessionFileBase, writeFileAtomic, pruneMapLRU, touchMapLRU, cleanupStaleCanvasFiles, buildRunSummarySnapshot, abortSessionRun, loopMemberIds, validateLoopEdges, executePlan } from '../index.js';
+import { apply, orderNodes, upstreamOf, downstreamLabels, parsePayload, clipUpstreamOutput, briefFor, normalizeMaxIterations, extractJsonObjects, parseStrictJsonObject, parseStrictConditionJson, parseConditionDecision, clipSafeSlice, withoutEntry, analyzeCanvasWarnings, normalizeCanvas, applyPatch, inspectPlan, syncPresetsCatalog, handleCanvasPreset, sessionIdFromContext, buildActiveCanvasContext, isPermissionFailure, isTransientFailure, safeSessionFileBase, writeFileAtomic, pruneMapLRU, touchMapLRU, cleanupStaleCanvasFiles, buildRunSummarySnapshot, abortSessionRun, abortSessionNode, loopMemberIds, validateLoopEdges, executePlan } from '../index.js';
 
 test('withoutEntry strips the entry Lead', () => {
   const nodes = [
@@ -2067,4 +2067,565 @@ test('structured standard node 1-shot JSON rescue, noSchema guard on writable/ma
   assert.equal(callsB.length, 2, '1 warm attempt (rejected) + 1 cold attempt, never 3');
   assert.equal(callsB[0].childId, 'kid-a-1');
   assert.equal(callsB[1].childId, null);
+});
+
+test('abortSessionNode & /canvas-stop <nodeId>: surgically stops one hanging node, preserves parallel sibling & cache, skips fallback/downstream, and recovers via retryFailed', async () => {
+  const sid = 's-stop-one-' + Date.now();
+  const spawned = [];
+  const interrupted = [];
+  let drainCalls = 0;
+  let rootCancelCalls = 0;
+  let hangB = true;
+  let resolveC = null;
+  let bStartedResolve = null;
+  let cStartedResolve = null;
+  const bStarted = new Promise((r) => { bStartedResolve = r; });
+  const cStarted = new Promise((r) => { cStartedResolve = r; });
+
+  const scope = {
+    subagents: {
+      startActivation(spec) {
+        const id = String(spec.label || '').split('#').pop();
+        spawned.push({ id, model: spec.model || '' });
+        if (id === 'b' && hangB) {
+          bStartedResolve();
+          return Promise.resolve({
+            childId: 'kid-b',
+            result: new Promise(() => {}), // hangs forever even after interrupt
+            dispose: () => Promise.resolve(),
+          });
+        }
+        if (id === 'c') {
+          cStartedResolve();
+          return Promise.resolve({
+            childId: 'kid-c',
+            result: new Promise((resolve) => { resolveC = resolve; }),
+            dispose: () => Promise.resolve(),
+          });
+        }
+        return Promise.resolve({
+          childId: 'kid-' + id,
+          result: Promise.resolve({ output: [{ type: 'text', text: id + '完成' }], stopReason: 'completed' }),
+          dispose: () => Promise.resolve(),
+        });
+      },
+      interrupt(cid, reason) {
+        interrupted.push({ cid, reason });
+      },
+      drainDescendants() {
+        drainCalls += 1;
+        return Promise.resolve();
+      },
+    },
+  };
+
+  const canvas = normalizeCanvas({
+    task: '并行单节点强杀测试',
+    nodes: [
+      { id: 'b', kind: 'agent', preset: 'minimal', label: '卡住节点B', role: '做B', fallbackModel: 'backup-m' },
+      { id: 'b_child', kind: 'agent', preset: 'minimal', label: 'B下游', role: '接B' },
+      { id: 'c', kind: 'agent', preset: 'minimal', label: '兄弟节点C', role: '做C' },
+      { id: 'gate', kind: 'lead', label: '终审Lead', role: '汇总' },
+    ],
+    edges: [
+      { from: 'lead', to: 'b', type: 'prompt' },
+      { from: 'b', to: 'b_child', type: 'prompt' },
+      { from: 'b_child', to: 'gate', type: 'prompt' },
+      { from: 'lead', to: 'c', type: 'prompt' },
+      { from: 'c', to: 'gate', type: 'prompt' },
+    ],
+  });
+  const plan = { task: canvas.task, nodes: withoutEntry(canvas.nodes), edges: canvas.edges };
+  const rootAgent = { id: sid, status: 'running', cancel() { rootCancelCalls += 1; } };
+
+  const runPromise = executePlan(scope, plan, {}, { agent: rootAgent, signal: new AbortController().signal });
+  await Promise.all([bStarted, cStarted]);
+
+  // Surgically stop ONLY node 'b' while 'c' is still running.
+  const stopRes = abortSessionNode(scope, sid, 'b');
+  assert.equal(stopRes.stopped, true);
+  assert.equal(stopRes.nodeId, 'b');
+  assert.deepEqual(interrupted.map((x) => x.cid), ['kid-b'], 'only node b child interrupted, never sibling c');
+  assert.equal(drainCalls, 0, 'must not drainDescendants on single-node stop');
+  assert.equal(rootCancelCalls, 0, 'must not cancel root turn on single-node stop');
+
+  // Stop non-existent node returns stopped: false cleanly.
+  assert.equal(abortSessionNode(scope, sid, 'nonexistent').stopped, false);
+
+  // Let parallel sibling 'c' finish normally.
+  resolveC({ output: [{ type: 'text', text: 'C正常产出' }], stopReason: 'completed' });
+  const r1 = await runPromise;
+
+  assert.equal(r1.status, 'done', 'terminal Lead finishes cleanly after sibling C completes');
+  assert.equal(r1.results.c, 'C正常产出', 'sibling C output preserved');
+  assert.equal(r1.failed.length, 1);
+  assert.equal(r1.failed[0].id, 'b');
+  assert.equal(r1.failed[0].reason, 'stopped-by-user');
+  assert.deepEqual(r1.branchSkipped, ['B下游'], 'dependent B下游 pruned without burning tokens');
+  assert.ok(!spawned.some((s) => s.id === 'b_child'), 'B下游 never spawned');
+  assert.ok(!spawned.some((s) => s.model === 'backup-m'), 'fallbackModel never triggered after user node stop');
+  assert.ok(r1.hint.includes('单独终止') && r1.hint.includes('卡住节点B'), 'Lead handoff explains single-node stop');
+
+  // Now retryFailed: sibling C MUST be reused from cache; only B and B下游 run!
+  hangB = false;
+  spawned.length = 0;
+  const r2 = await executePlan(scope, plan, { retryFailed: true }, { agent: rootAgent, signal: new AbortController().signal });
+  assert.equal(r2.status, 'done');
+  assert.deepEqual(spawned.map((s) => s.id), ['b', 'b_child'], 'only B and B下游 re-run');
+  assert.ok(r2.reused.includes('兄弟节点C'), 'sibling C reused from cache');
+  assert.equal(r2.results.c, 'C正常产出');
+  assert.equal(r2.results.b_child, 'b_child完成');
+  assert.equal(r2.failed.length, 0);
+});
+
+test('retryFailed inherits overridden effectiveTask, isolates cache on explicit task change, and propagates global constraints to downstream nodes', async () => {
+  const sid = 's-task-inherit-' + Date.now();
+  const seenPrompts = [];
+  let failB = true;
+  const scope = {
+    subagents: {
+      startActivation(spec) {
+        const id = String(spec.label || '').split('#').pop();
+        const promptText = (spec.prompt && spec.prompt[0] && spec.prompt[0].text) || '';
+        seenPrompts.push({ id, promptText });
+        if (id === 'b' && failB) {
+          return Promise.resolve({
+            childId: 'kid-b-fail',
+            result: Promise.resolve({ output: [], stopReason: 'error', diagnostic: 'transient' }),
+            dispose: () => Promise.resolve(),
+          });
+        }
+        return Promise.resolve({
+          childId: 'kid-' + id,
+          result: Promise.resolve({ output: [{ type: 'text', text: id + '-ok' }], stopReason: 'completed' }),
+          dispose: () => Promise.resolve(),
+        });
+      },
+    },
+  };
+
+  const canvas = normalizeCanvas({
+    task: '画布原任务：运行项目测试与构建自检',
+    nodes: [
+      { id: 'a', kind: 'agent', preset: 'standard', label: '节点A', role: '第一步' },
+      { id: 'b', kind: 'agent', preset: 'standard', label: '节点B', role: '第二步' },
+    ],
+    edges: [
+      { from: 'lead', to: 'a', type: 'prompt' },
+      { from: 'a', to: 'b', type: 'prompt' },
+    ],
+  });
+  const plan = { task: canvas.task, nodes: withoutEntry(canvas.nodes), edges: canvas.edges };
+
+  // 1) Run with overridden task B; A succeeds, B fails
+  const overrideB = '只输出画布测试文本，禁止运行任何命令';
+  const r1 = await executePlan(scope, plan, { task: overrideB }, { agent: { id: sid }, signal: new AbortController().signal });
+  assert.equal(r1.status, 'done');
+  assert.equal(r1.failed.length, 1);
+  // Downstream node B must directly receive global task & constraints in its prompt!
+  const bPrompt1 = seenPrompts.find((p) => p.id === 'b');
+  assert.ok(bPrompt1 && bPrompt1.promptText.includes(overrideB), 'downstream node receives global task & constraints');
+  assert.ok(!bPrompt1.promptText.includes('运行项目测试与构建自检'), 'downstream node does not leak original canvas task');
+
+  // 2) retryFailed WITHOUT passing `task` must inherit overrideB and reuse A!
+  failB = false;
+  seenPrompts.length = 0;
+  const r2 = await executePlan(scope, plan, { retryFailed: true }, { agent: { id: sid }, signal: new AbortController().signal });
+  assert.equal(r2.status, 'done');
+  assert.deepEqual(seenPrompts.map((p) => p.id), ['b'], 'A reused, only B re-runs');
+  assert.ok(r2.reused.includes('节点A'));
+  assert.ok(seenPrompts[0].promptText.includes(overrideB), 'retryFailed inherited overrideB instead of reverting to plan.task');
+  assert.ok(!seenPrompts[0].promptText.includes('运行项目测试与构建自检'), 'must never revert to canvas original task');
+
+  // 3) Explicit different `task` C on partial retry must NOT mix cached results from task B!
+  seenPrompts.length = 0;
+  const overrideC = '全新任务C：只输出三个字';
+  const r3 = await executePlan(scope, plan, { fromNodes: ['b'], task: overrideC }, { agent: { id: sid }, signal: new AbortController().signal });
+  assert.equal(r3.status, 'done');
+  assert.deepEqual(r3.reused, [], 'incompatible cache from task B discarded when task explicitly changed to C');
+  assert.deepEqual(seenPrompts.map((p) => p.id), ['a', 'b'], 'runs cleanly from start under new task C');
+  assert.ok(seenPrompts.every((p) => p.promptText.includes(overrideC)), 'all nodes receive new task C');
+});
+
+test('sessionQuery reads real turn/end.reason.error and auto-retries UNSUPPORTED_REASONING_EFFORT with default effort (plus drops primary reasoning on fallbackModel)', async () => {
+  const seenOpts = [];
+  const childEvents = new Map();
+  let seqNum = 0;
+
+  const scope = {
+    get(name) {
+      if (name === 'sessionQuery') {
+        return {
+          async listEvents(cid) {
+            const evs = childEvents.get(cid) || [];
+            return evs.map((e) => ({ sessionId: cid, seq: e.seq, type: e.type, time: 1, surface: 'core' }));
+          },
+          async readEvent({ sessionId, seq }) {
+            const evs = childEvents.get(sessionId) || [];
+            const target = evs.find((e) => e.seq === seq) || null;
+            return { session: { id: sessionId }, inheritedEventCount: 1, target, events: target ? [target] : [], startSeq: seq, endSeq: seq };
+          },
+        };
+      }
+      return this[name] || null;
+    },
+    subagents: {
+      startActivation(spec) {
+        const id = String(spec.label || '').split('#').pop();
+        const ao = spec.agentOptions || {};
+        seenOpts.push({ id, provider: ao.provider || '', model: ao.model || '', reasoningEffort: ao.reasoningEffort });
+        seqNum += 1;
+        const cid = 'kid-' + id + '-' + seqNum;
+        if (id === 'n1' && ao.reasoningEffort === 'off') {
+          childEvents.set(cid, [
+            { seq: 0, type: 'turn/end', data: { reason: { kind: 'completed' } } }, // inherited parent event (seq < 1)
+            {
+              seq: 10,
+              type: 'turn/end',
+              data: {
+                turn: 1,
+                reason: {
+                  kind: 'error',
+                  error: {
+                    code: 'UNSUPPORTED_REASONING_EFFORT',
+                    message: 'provider "openai" model "gpt-6.1-sol" does not support reasoning effort "off"',
+                  },
+                },
+              },
+            },
+          ]);
+          return Promise.resolve({
+            childId: cid,
+            result: Promise.resolve({ output: [], stopReason: 'error' }), // no diagnostic, just like DSH 0.2.2 captureLocalResult
+            dispose: () => Promise.resolve(),
+          });
+        }
+        if (id === 'n2' && ao.model === 'primary-fail') {
+          childEvents.set(cid, [
+            {
+              seq: 5,
+              type: 'turn/end',
+              data: {
+                turn: 1,
+                reason: {
+                  kind: 'error',
+                  error: { code: 'PROVIDER_400', message: 'model unavailable', status: 400 },
+                },
+              },
+            },
+          ]);
+          return Promise.resolve({
+            childId: cid,
+            result: Promise.resolve({ output: [], stopReason: 'error' }),
+            dispose: () => Promise.resolve(),
+          });
+        }
+        return Promise.resolve({
+          childId: cid,
+          result: Promise.resolve({ output: [{ type: 'text', text: id + ' ok' }], stopReason: 'completed' }),
+          dispose: () => Promise.resolve(),
+        });
+      },
+    },
+  };
+
+  const canvas = normalizeCanvas({
+    task: 'reasoning self-heal & sessionQuery error detail test',
+    nodes: [
+      { id: 'n1', kind: 'agent', preset: 'standard', label: 'N1', role: 'do 1', provider: 'openai', model: 'gpt-6.1-sol', reasoning: 'off' },
+      { id: 'n2', kind: 'agent', preset: 'standard', label: 'N2', role: 'do 2', provider: 'openai', model: 'primary-fail', reasoning: 'off', fallbackProvider: 'deepseek', fallbackModel: 'deepseek-chat' },
+    ],
+    edges: [
+      { from: 'lead', to: 'n1', type: 'prompt' },
+      { from: 'lead', to: 'n2', type: 'prompt' },
+    ],
+  });
+  const plan = { task: canvas.task, nodes: withoutEntry(canvas.nodes), edges: canvas.edges };
+  const res = await executePlan(scope, plan, {}, { agent: { id: 's-sq-' + Date.now() }, signal: new AbortController().signal });
+  assert.equal(res.status, 'done');
+  assert.equal(res.failed.length, 0);
+  assert.equal(res.results.n1, 'n1 ok');
+  assert.ok(res.results.n2.includes('n2 ok'));
+
+  // n1: attempted with 'off', read UNSUPPORTED_REASONING_EFFORT via sessionQuery, auto-retried with reasoningEffort omitted
+  const n1Calls = seenOpts.filter((x) => x.id === 'n1');
+  assert.equal(n1Calls.length, 2);
+  assert.equal(n1Calls[0].reasoningEffort, 'off');
+  assert.equal(n1Calls[1].reasoningEffort, undefined);
+
+  // n2: fallbackModel changed route so primary reasoning 'off' was automatically dropped
+  const n2Calls = seenOpts.filter((x) => x.id === 'n2');
+  assert.equal(n2Calls.length, 2);
+  assert.equal(n2Calls[0].model, 'primary-fail');
+  assert.equal(n2Calls[0].reasoningEffort, 'off');
+  assert.equal(n2Calls[1].model, 'deepseek-chat');
+  assert.equal(n2Calls[1].reasoningEffort, undefined);
+
+  // Also verify real turn/end.reason.error surfaces when a node fails with no fallback
+  const planFailOnly = {
+    task: 'surface real error',
+    nodes: [{ id: 'n2', kind: 'agent', preset: 'standard', label: 'N2', role: 'do 2', provider: 'openai', model: 'primary-fail' }],
+    edges: [{ from: 'lead', to: 'n2', type: 'prompt' }],
+  };
+  const failRes = await executePlan(scope, planFailOnly, {}, { agent: { id: 's-sq-fail-' + Date.now() }, signal: new AbortController().signal });
+  assert.equal(failRes.failed.length, 1);
+  assert.ok(failRes.results.n2.includes('PROVIDER_400') && failRes.results.n2.includes('model unavailable'), 'real turn/end.reason.error surfaced instead of bare error');
+});
+
+test('stopping a condition node without downstream Lead keeps parallel siblings running and marks decision.stopped without halting', async () => {
+  const sid = 's-stop-cond-' + Date.now();
+  let resolveGate;
+  let resolveSib;
+  const ran = [];
+
+  const scope = {
+    subagents: {
+      interrupt() {},
+      startActivation(spec) {
+        const id = String(spec.label || '').split('#').pop();
+        ran.push(id);
+        if (id === 'gate') {
+          return Promise.resolve({
+            childId: 'kid-gate',
+            result: new Promise((r) => { resolveGate = r; }),
+            dispose: () => Promise.resolve(),
+          });
+        }
+        if (id === 'sib') {
+          return Promise.resolve({
+            childId: 'kid-sib',
+            result: new Promise((r) => { resolveSib = r; }),
+            dispose: () => Promise.resolve(),
+          });
+        }
+        return Promise.resolve({
+          childId: 'kid-' + id,
+          result: Promise.resolve({ output: [{ type: 'text', text: 'ok:' + id }], stopReason: 'completed' }),
+          dispose: () => Promise.resolve(),
+        });
+      },
+    },
+  };
+
+  const plan = {
+    task: '并行条件单节点终止测试',
+    nodes: [
+      { id: 'gate', kind: 'condition', label: '门禁', role: '判断是否通过' },
+      { id: 'after_gate', kind: 'agent', label: '门禁下游', role: '继续' },
+      { id: 'sib', kind: 'agent', label: '并行兄弟', role: '并行工作' },
+      { id: 'after_sib', kind: 'agent', label: '兄弟下游', role: '收尾' },
+    ],
+    edges: [
+      { from: 'lead', to: 'gate', type: 'prompt' },
+      { from: 'gate', to: 'after_gate', type: 'prompt', branch: 'true' },
+      { from: 'lead', to: 'sib', type: 'prompt' },
+      { from: 'sib', to: 'after_sib', type: 'prompt' },
+    ],
+  };
+
+  const runP = executePlan(scope, plan, {}, { agent: { id: sid }, signal: new AbortController().signal });
+  await new Promise((r) => setTimeout(r, 25));
+
+  const stopRes = abortSessionNode(scope, sid, 'gate');
+  assert.equal(stopRes.stopped, true);
+  if (resolveGate) resolveGate({ output: [], stopReason: 'aborted' });
+
+  await new Promise((r) => setTimeout(r, 25));
+  resolveSib({ output: [{ type: 'text', text: 'sib done' }], stopReason: 'completed' });
+
+  const res = await runP;
+  assert.equal(res.status, 'done', 'overall run finishes without halting parallel sibling');
+  assert.equal(res.haltedReason, undefined, 'stopping condition node must not set haltedReason');
+  const gateDec = (res.decisions || []).find((d) => d && d.id === 'gate');
+  assert.ok(gateDec, 'gate decision is present');
+  assert.equal(gateDec.stopped, true);
+  assert.equal(gateDec.failed, false);
+  assert.equal(res.results.sib, 'sib done');
+  assert.equal(res.results.after_sib, 'ok:after_sib', 'sibling downstream still executes');
+  assert.ok(!ran.includes('after_gate'), 'stopped condition downstream is pruned');
+});
+
+test('stopping one branch of a diamond fan-in keeps convergent downstream runnable via surviving sibling', async () => {
+  const sid = 's-stop-diamond-' + Date.now();
+  let resolveA;
+  let resolveB;
+  const ran = [];
+
+  const scope = {
+    subagents: {
+      interrupt() {},
+      startActivation(spec) {
+        const id = String(spec.label || '').split('#').pop();
+        ran.push(id);
+        if (id === 'a') {
+          return Promise.resolve({
+            childId: 'kid-a',
+            result: new Promise((r) => { resolveA = r; }),
+            dispose: () => Promise.resolve(),
+          });
+        }
+        if (id === 'b') {
+          return Promise.resolve({
+            childId: 'kid-b',
+            result: new Promise((r) => { resolveB = r; }),
+            dispose: () => Promise.resolve(),
+          });
+        }
+        return Promise.resolve({
+          childId: 'kid-' + id,
+          result: Promise.resolve({ output: [{ type: 'text', text: 'ok:' + id }], stopReason: 'completed' }),
+          dispose: () => Promise.resolve(),
+        });
+      },
+    },
+  };
+
+  const plan = {
+    task: '菱形汇聚单分支终止测试',
+    nodes: [
+      { id: 'a', kind: 'agent', label: 'A', role: 'a' },
+      { id: 'b', kind: 'agent', label: 'B', role: 'b' },
+      { id: 'only_a', kind: 'agent', label: '仅A下游', role: 'oa' },
+      { id: 'join', kind: 'agent', label: '汇聚', role: 'j' },
+    ],
+    edges: [
+      { from: 'lead', to: 'a', type: 'prompt' },
+      { from: 'lead', to: 'b', type: 'prompt' },
+      { from: 'a', to: 'only_a', type: 'prompt' },
+      { from: 'a', to: 'join', type: 'prompt' },
+      { from: 'b', to: 'join', type: 'prompt' },
+    ],
+  };
+
+  const runP = executePlan(scope, plan, {}, { agent: { id: sid }, signal: new AbortController().signal });
+  await new Promise((r) => setTimeout(r, 25));
+
+  abortSessionNode(scope, sid, 'a');
+  if (resolveA) resolveA({ output: [], stopReason: 'aborted' });
+  resolveB({ output: [{ type: 'text', text: 'b ok' }], stopReason: 'completed' });
+
+  const res = await runP;
+  assert.equal(res.status, 'done');
+  assert.ok(!ran.includes('only_a'), 'exclusive downstream of stopped branch A is pruned');
+  assert.equal(res.results.join, 'ok:join', 'convergent fan-in node still executes via surviving sibling B');
+});
+
+test('editing canvas plan.task invalidates retryFailed cache instead of inheriting stale priorEffectiveTask', async () => {
+  const sid = 's-task-edit-cache-' + Date.now();
+  let failB = true;
+  const seenPrompts = [];
+  const scope = {
+    subagents: {
+      startActivation(spec) {
+        const id = String(spec.label || '').split('#').pop();
+        const promptText = Array.isArray(spec.prompt)
+          ? spec.prompt.map((p) => (typeof p === 'string' ? p : (p && p.text) || '')).join('\n')
+          : String(spec.prompt || '');
+        seenPrompts.push({ id, prompt: promptText });
+        if (id === 'b' && failB) {
+          return Promise.resolve({
+            childId: 'kid-b-fail',
+            result: Promise.resolve({ output: [], stopReason: 'error', error: 'fail' }),
+            dispose: () => Promise.resolve(),
+          });
+        }
+        return Promise.resolve({
+          childId: 'kid-' + id,
+          result: Promise.resolve({ output: [{ type: 'text', text: 'ok:' + id }], stopReason: 'completed' }),
+          dispose: () => Promise.resolve(),
+        });
+      },
+    },
+  };
+
+  const planV1 = {
+    task: '原任务V1',
+    nodes: [
+      { id: 'a', kind: 'agent', label: 'A', role: 'r1' },
+      { id: 'b', kind: 'agent', label: 'B', role: 'r2' },
+    ],
+    edges: [
+      { from: 'lead', to: 'a', type: 'prompt' },
+      { from: 'a', to: 'b', type: 'prompt' },
+    ],
+  };
+  await executePlan(scope, planV1, { task: '覆盖任务X' }, { agent: { id: sid }, signal: new AbortController().signal });
+
+  // User edits canvas Entry Lead task to V2, then triggers retryFailed without args.task
+  failB = false;
+  seenPrompts.length = 0;
+  const planV2 = { ...planV1, task: '用户新改的画布任务V2' };
+  const r2 = await executePlan(scope, planV2, { retryFailed: true }, { agent: { id: sid }, signal: new AbortController().signal });
+  assert.equal(r2.status, 'done');
+  assert.deepEqual(r2.reused, [], 'stale cache from old plan.task/override discarded');
+  assert.deepEqual(seenPrompts.map((p) => p.id), ['a', 'b'], 'runs cleanly from start with edited canvas task');
+  assert.ok(seenPrompts.every((p) => p.prompt.includes('用户新改的画布任务V2') && !p.prompt.includes('覆盖任务X')));
+});
+
+test('keepSession restores pre-attempt slot on UNSUPPORTED_REASONING_EFFORT and readChildTurnError falls back to readSession when listEvents returns non-array', async () => {
+  const sid = 's-keep-effort-sq-' + Date.now();
+  const seenSpecs = [];
+  let n = 0;
+  const scope = {
+    get(name) {
+      if (name === 'sessionQuery') {
+        return {
+          async listEvents() { return null; }, // non-array must fall back to readSession
+          async readSession(cid) {
+            return {
+              session: { id: cid },
+              inheritedEventCount: 1,
+              events: [
+                { seq: 0, type: 'turn/end', data: { reason: { kind: 'completed' } } },
+                {
+                  seq: 2,
+                  type: 'turn/end',
+                  data: {
+                    reason: {
+                      kind: 'error',
+                      error: { code: 'UNSUPPORTED_REASONING_EFFORT', message: 'does not support reasoning effort "off"' },
+                    },
+                  },
+                },
+              ],
+            };
+          },
+        };
+      }
+      return this[name] || null;
+    },
+    subagents: {
+      startActivation(spec) {
+        n += 1;
+        seenSpecs.push({ childId: spec.childId || '', reasoningEffort: spec.agentOptions?.reasoningEffort });
+        const cid = 'kid-keep-' + n;
+        if (n === 1) {
+          return Promise.resolve({
+            childId: cid,
+            result: Promise.resolve({ output: [], stopReason: 'error' }),
+            dispose: () => Promise.resolve(),
+          });
+        }
+        return Promise.resolve({
+          childId: cid,
+          result: Promise.resolve({ output: [{ type: 'text', text: 'healed' }], stopReason: 'completed' }),
+          dispose: () => Promise.resolve(),
+        });
+      },
+    },
+  };
+  const plan = {
+    task: 'keepSession reasoning self-heal',
+    nodes: [
+      { id: 'k1', kind: 'agent', label: 'K1', role: 'r', provider: 'openai', model: 'gpt-6.1-sol', reasoning: 'off', keepSession: true },
+    ],
+    edges: [{ from: 'lead', to: 'k1', type: 'prompt' }],
+  };
+  const res = await executePlan(scope, plan, {}, { agent: { id: sid }, signal: new AbortController().signal });
+  assert.equal(res.status, 'done');
+  assert.equal(res.results.k1, 'healed');
+  assert.equal(seenSpecs.length, 2);
+  assert.equal(seenSpecs[0].childId, '', 'attempt 1 starts fresh');
+  assert.equal(seenSpecs[1].childId, '', 'attempt 2 must NOT reuse failed fresh childId kid-keep-1');
+  assert.equal(seenSpecs[1].reasoningEffort, undefined, 'attempt 2 drops unsupported reasoningEffort');
 });

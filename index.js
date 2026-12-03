@@ -215,7 +215,7 @@ async function spawnOnce(scope, plan, node, results, parent, signal, route, forc
   const model = (route && route.model) || node.model;
   if (provider) agentOptions.provider = provider;
   if (model) agentOptions.model = model;
-  if (node.reasoning) agentOptions.reasoningEffort = node.reasoning;
+  if (node.reasoning && !(route && route.dropReasoning)) agentOptions.reasoningEffort = node.reasoning;
   if (Object.keys(agentOptions).length) spec.agentOptions = agentOptions;
   const allowSchema = !(route && route.noSchema);
   const wantsStructured = !isCondition && (Boolean(node.structured)
@@ -295,6 +295,11 @@ async function spawnOnce(scope, plan, node, results, parent, signal, route, forc
         // temporary keepSession=false experiment never destroys saved memory.
         if (node.keepSession) touchMapLRU(childByNode, childKey(node.id), cid, MAX_CHILD_SLOTS);
         if (activeRec && activeRec.childIds) activeRec.childIds.add(cid);
+        if (activeRec && activeRec.nodeChildIds) {
+          let cset = activeRec.nodeChildIds.get(node.id);
+          if (!cset) { cset = new Set(); activeRec.nodeChildIds.set(node.id, cset); }
+          cset.add(cid);
+        }
       }
       let result;
       try {
@@ -304,12 +309,25 @@ async function spawnOnce(scope, plan, node, results, parent, signal, route, forc
         return { ok: false, text: '运行失败：' + message, reason: 'run-failed', errorDetail: message };
       }
       const outText = textOf(result);
-      const errDetail = extractResultError(result);
+      let errDetail = extractResultError(result);
+      let errorCode = '';
+      // DSH 0.2.2 `captureLocalResult()` (`provider: 'spawn'`) never populates `diagnostic`;
+      // read the child session's own last `turn/end.reason.error` via `sessionQuery` so real
+      // LLM errors (e.g. UNSUPPORTED_REASONING_EFFORT, 429/502, auth) surface instead of bare `error`.
+      if (failed(result) && !errDetail && cid && !(signal && signal.aborted)) {
+        const turnErr = await readChildTurnError(scope, cid);
+        if (turnErr) {
+          errorCode = typeof turnErr.code === 'string' ? turnErr.code.trim() : '';
+          const msg = typeof turnErr.message === 'string' ? turnErr.message.trim() : '';
+          const statusPart = turnErr.status ? ('HTTP ' + turnErr.status + ' ') : '';
+          errDetail = clipSafeSlice((errorCode ? errorCode + ': ' : '') + statusPart + msg, 400, '…').trim();
+        }
+      }
       // DSH 0.2.2 implements `outputSchema` via a `structured_output` tool; if a child
       // completes with valid JSON text without calling the tool, DSH rewrites
-      // `completed -> error` with no `diagnostic`. Rescue strict JSON verdicts/objects
-      // directly on attempt #1 instead of burning a second LLM roundtrip or re-running
-      // a writable standard node.
+      // `completed -> error` with no `diagnostic` (and no turn/end error). Rescue strict JSON
+      // verdicts/objects directly on attempt #1 instead of burning a second LLM roundtrip
+      // or re-running a writable standard node.
       const isRewriteCandidate = Boolean(
         result && result.stopReason === 'error' && !errDetail && result.structured === undefined,
       );
@@ -326,6 +344,7 @@ async function spawnOnce(scope, plan, node, results, parent, signal, route, forc
         text: finalText,
         reason: rescued ? 'completed' : (result && result.stopReason),
         errorDetail: errDetail,
+        errorCode,
         empty: rescued ? false : isEmptyOutput(result),
         childId: cid,
       };
@@ -336,6 +355,13 @@ async function spawnOnce(scope, plan, node, results, parent, signal, route, forc
     } finally {
       if (trackedCid && activeRec && activeRec.childIds) {
         activeRec.childIds.delete(trackedCid);
+      }
+      if (trackedCid && activeRec && activeRec.nodeChildIds) {
+        const cset = activeRec.nodeChildIds.get(node.id);
+        if (cset) {
+          cset.delete(trackedCid);
+          if (cset.size === 0) activeRec.nodeChildIds.delete(node.id);
+        }
       }
       try { await activation.dispose(); } catch (_e) { /* ignore */ }
     }
@@ -420,8 +446,38 @@ async function spawnNode(scope, plan, node, results, parent, signal, sid, failed
 
   // Single primary attempt (continuing upstream session if `continueFrom` is available,
   // with cold-session fallback handled inside `spawnOnce` — never double-running primary).
+  const memSlotKey = String(sid || '') + '::' + node.id;
+  const prevMemCid = node.keepSession ? childByNode.get(memSlotKey) : undefined;
+  const prevLiveCid = liveChild.get(memSlotKey);
   let first = await spawnOnce(scope, plan, node, results, parent, signal, undefined, continueFrom || undefined, sid, failedMap, prunedSet, loopCtx, activeRec);
   if (signal && signal.aborted) return first;
+  // `UNSUPPORTED_REASONING_EFFORT` is rejected by DSH's pi-ai adapter before any network call
+  // or tool execution (zero side effects). Retry once using the target model's default effort.
+  const isUnsupportedReasoningError = (out) => Boolean(
+    out && !out.ok && (
+      out.errorCode === 'UNSUPPORTED_REASONING_EFFORT'
+      || (typeof out.errorDetail === 'string' && out.errorDetail.includes('UNSUPPORTED_REASONING_EFFORT'))
+    ),
+  );
+  let droppedReasoning = false;
+  if (!first.ok && node.reasoning && isUnsupportedReasoningError(first)) {
+    droppedReasoning = true;
+    // Restore memory/live slot if Attempt 1 created a fresh failed child so retry does not
+    // resume the errored Turn-1 child and duplicate `fullBrief` into memory.
+    if (first.childId) {
+      if (node.keepSession && first.childId !== prevMemCid) {
+        if (prevMemCid) childByNode.set(memSlotKey, prevMemCid);
+        else childByNode.delete(memSlotKey);
+      }
+      if (first.childId !== prevLiveCid) {
+        if (prevLiveCid) liveChild.set(memSlotKey, prevLiveCid);
+        else liveChild.delete(memSlotKey);
+      }
+    }
+    const defaultEffortRetry = await spawnOnce(scope, plan, node, results, parent, signal, { dropReasoning: true }, continueFrom || undefined, sid, failedMap, prunedSet, loopCtx, activeRec);
+    if (signal && signal.aborted) return defaultEffortRetry;
+    first = defaultEffortRetry;
+  }
   // Safe single transient-error backoff retry strictly for read-only nodes (`minimal` / `condition`)
   // on post-start transient failures (429/502/503/504/timeout). Never auto-retry writable standard
   // agents (which may have side effects) or `activation-failed` (which feeds the circuit breaker).
@@ -434,7 +490,7 @@ async function spawnNode(scope, plan, node, results, parent, signal, sid, failed
     if (signal && signal.aborted) {
       return { ok: false, empty: false, reason: 'aborted', text: '已取消', childId: first.childId || '', modelUsed: primaryModel, fallbackUsed: false, sessionContinued: false };
     }
-    const transientRetry = await spawnOnce(scope, plan, node, results, parent, signal, undefined, undefined, sid, failedMap, prunedSet, loopCtx, activeRec);
+    const transientRetry = await spawnOnce(scope, plan, node, results, parent, signal, droppedReasoning ? { dropReasoning: true } : undefined, undefined, sid, failedMap, prunedSet, loopCtx, activeRec);
     if (signal && signal.aborted) return transientRetry;
     if (transientRetry.ok || transientRetry.errorDetail || !first.errorDetail) {
       first = transientRetry;
@@ -448,7 +504,7 @@ async function spawnNode(scope, plan, node, results, parent, signal, sid, failed
     || (plan.edges || []).some((e) => e.from === node.id && e.type === 'structured');
   const firstReason = typeof first.reason === 'string' ? first.reason : '';
   if (!first.ok && !transientRetried && isReadOnly && usedSchema && NO_SCHEMA_RETRY_REASONS.has(firstReason) && !isPermissionFailure(first)) {
-    const plainRetry = await spawnOnce(scope, plan, node, results, parent, signal, { noSchema: true }, undefined, sid, failedMap, prunedSet, loopCtx, activeRec);
+    const plainRetry = await spawnOnce(scope, plan, node, results, parent, signal, { noSchema: true, ...(droppedReasoning ? { dropReasoning: true } : {}) }, undefined, sid, failedMap, prunedSet, loopCtx, activeRec);
     if (signal && signal.aborted) return plainRetry;
     if (plainRetry.ok) {
       first = plainRetry;
@@ -488,9 +544,14 @@ async function spawnNode(scope, plan, node, results, parent, signal, sid, failed
     };
   }
   const fallbackLabel = formatModelLabel(node.fallbackProvider || node.provider, node.fallbackModel || node.model);
+  const fallbackChangesRoute = Boolean(
+    (node.fallbackProvider && node.fallbackProvider !== node.provider)
+    || (node.fallbackModel && node.fallbackModel !== node.model),
+  );
   let retry = await spawnOnce(scope, plan, node, results, parent, signal, {
     provider: node.fallbackProvider,
     model: node.fallbackModel,
+    dropReasoning: fallbackChangesRoute || droppedReasoning,
   }, undefined, sid, failedMap, prunedSet, loopCtx, activeRec);
   if (signal && signal.aborted) return retry;
   const retryReason = typeof retry.reason === 'string' ? retry.reason : '';
@@ -499,6 +560,7 @@ async function spawnNode(scope, plan, node, results, parent, signal, sid, failed
       provider: node.fallbackProvider,
       model: node.fallbackModel,
       noSchema: true,
+      dropReasoning: fallbackChangesRoute || droppedReasoning,
     }, undefined, sid, failedMap, prunedSet, loopCtx, activeRec);
     if (signal && signal.aborted) return plainFallback;
     if (plainFallback.ok || (plainFallback.errorDetail && !retry.errorDetail)) retry = plainFallback;
@@ -552,6 +614,60 @@ function resolveService(scope, name) {
   } catch (_e) {
     return null;
   }
+}
+
+/**
+ * Read the last own `turn/end.reason.error` (`LlmFailure`) of a failed child session via
+ * DSH's `sessionQuery` service (optional; no hard inject). Excludes inherited parent events
+ * strictly using `inheritedEventCount`.
+ */
+async function readChildTurnError(scope, childId) {
+  const cid = childId ? String(childId).trim() : '';
+  if (!cid) return null;
+  const query = resolveService(scope, 'sessionQuery');
+  if (!query) return null;
+  try {
+    if (typeof query.listEvents === 'function' && typeof query.readEvent === 'function') {
+      const list = await query.listEvents(cid);
+      if (Array.isArray(list)) {
+        if (list.length) {
+          let lastTurnEndSeq = null;
+          for (let i = list.length - 1; i >= 0; i -= 1) {
+            if (list[i] && list[i].type === 'turn/end') {
+              lastTurnEndSeq = list[i].seq;
+              break;
+            }
+          }
+          if (lastTurnEndSeq !== null && lastTurnEndSeq !== undefined) {
+            const win = await query.readEvent({ sessionId: cid, seq: lastTurnEndSeq, before: 0, after: 0 });
+            const inherited = win && typeof win.inheritedEventCount === 'number' ? win.inheritedEventCount : 0;
+            const target = win && win.target;
+            if (target && target.type === 'turn/end' && (typeof target.seq !== 'number' || target.seq >= inherited)) {
+              const reason = target.data && target.data.reason;
+              if (reason && reason.kind === 'error' && reason.error) return reason.error;
+            }
+          }
+        }
+        return null;
+      }
+    }
+    if (typeof query.readSession === 'function') {
+      const snap = await query.readSession(cid);
+      if (!snap || !Array.isArray(snap.events)) return null;
+      const inherited = typeof snap.inheritedEventCount === 'number' ? snap.inheritedEventCount : 0;
+      const own = snap.events.slice(inherited);
+      for (let i = own.length - 1; i >= 0; i -= 1) {
+        const ev = own[i];
+        if (ev && ev.type === 'turn/end') {
+          const reason = ev.data && ev.data.reason;
+          return (reason && reason.kind === 'error' && reason.error) ? reason.error : null;
+        }
+      }
+    }
+  } catch (_e) {
+    /* best-effort diagnostic lookup */
+  }
+  return null;
 }
 
 function resolveSessionsService(scope) {
@@ -757,10 +873,12 @@ function abortSessionRun(scope, sessionId, rootAgent, opts) {
     const haltNow = Date.now();
     st.endedAt = haltNow;
     st.haltedReason = wasWaiting ? '用户结束了等待拍板状态' : '用户主动终止';
-    if (st.done && st.done.size > 0) {
+    if ((st.done && st.done.size > 0) || (st.failed && Object.keys(st.failed).length > 0) || st.effectiveTask) {
       touchMapLRU(lastRunBySession, sid, {
         sig: st.sig,
-        done: new Set(st.done),
+        effectiveTask: st.effectiveTask || '',
+        rawPlanTask: st.rawPlanTask !== undefined ? st.rawPlanTask : '',
+        done: new Set(st.done || []),
         results: { ...(st.results || {}) },
         labels: { ...(st.labels || {}) },
         failed: { ...(st.failed || {}) },
@@ -809,6 +927,31 @@ function abortSessionRun(scope, sessionId, rootAgent, opts) {
     });
   }
   return { stopped: true, wasRunning, wasWaiting };
+}
+
+/**
+ * Surgically stop a single running subagent/condition node without cancelling
+ * parallel sibling branches or the root conversation turn.
+ */
+function abortSessionNode(scope, sessionId, nodeId) {
+  const sid = sessionId !== undefined && sessionId !== null ? String(sessionId) : '';
+  const nid = nodeId !== undefined && nodeId !== null ? String(nodeId).trim() : '';
+  if (!sid || !nid) return { stopped: false, reason: 'invalid-args' };
+  const active = activeRunBySession.get(sid);
+  if (!active || !active.nodeCtrls) return { stopped: false, reason: 'not-running' };
+  const nodeCtrl = active.nodeCtrls.get(nid);
+  if (!nodeCtrl) return { stopped: false, reason: 'node-not-running' };
+  const childIds = active.nodeChildIds && active.nodeChildIds.get(nid)
+    ? Array.from(active.nodeChildIds.get(nid))
+    : [];
+  try { nodeCtrl.abort('user-stop-node'); } catch (_e) { /* ignore */ }
+  const subagents = resolveService(scope, 'subagents');
+  if (subagents && typeof subagents.interrupt === 'function') {
+    for (const cid of childIds) {
+      try { subagents.interrupt(cid, { kind: 'user' }); } catch (_e) { /* best-effort */ }
+    }
+  }
+  return { stopped: true, nodeId: nid, interruptedChildren: childIds.length };
 }
 
 function emitRunStateFor(scope, sid, st, status, waitingLead, reasonOverride) {
@@ -990,11 +1133,9 @@ function buildActiveCanvasContext(sid) {
   const lines = [
     '[Workflow Canvas Active]',
     '右侧画布「● 已启用」（' + metaParts.join('；') + '）。',
-    '- 用户布置任务或说「开始/执行/跑一次」：直接调 `canvas_workflow`（'
-      + (hasTask ? '沿用入口任务，有新任务则传 task' : '传入 task 参数')
-      + '），勿绕过画布直接手做。',
-    '- 若画布与本轮需求明显不符，先确认再用 `canvas_preset` 切换或禁用；修改节点/参考清单、条件分支、回环先 `canvas_inspect` 再 `canvas_patch`。',
-    '- 仅闲聊或无关问题时不调 `canvas_workflow`。',
+    '- 除纯闲聊/提问或修改画布本身外，直接调 `canvas_workflow`（'
+      + (hasTask ? '沿用入口任务，有新要求则传 task' : '传入 task 参数')
+      + '），勿绕过代做；需求与画布明显冲突时先确认，再用 `canvas_preset` 切换或禁用。',
   ];
   if (hasMemory) {
     lines.push('- 已有开启「记忆」的子代理会话：若用户要求重跑，先问保留记忆（`reset: true`）或清空记忆（`reset: true, clearMemory: true`）。');
@@ -1185,11 +1326,38 @@ async function executePlan(scope, plan, args, exec) {
   }
 
   const overrideTask = typeof opts.task === 'string' ? opts.task.trim() : '';
-  const hadPlanTask = Boolean(String(plan.task || '').trim());
-  const existingPausedTask = (sid && opts.reset !== true)
-    ? String((runBySession.get(sid) && runBySession.get(sid).waitingLead && runBySession.get(sid).effectiveTask) || '').trim()
+  const rawPlanTask = String(plan.task || '').trim();
+  const hadPlanTask = Boolean(rawPlanTask);
+  const wantRetryFailedOpt = opts.retryFailed === true;
+  const hasFromNodesOpt = Array.isArray(opts.fromNodes) && opts.fromNodes.length > 0;
+  const isPartialIntent = wantRetryFailedOpt || hasFromNodesOpt;
+  const activePausedRun = (sid && opts.reset !== true) ? runBySession.get(sid) : null;
+  const priorRun = (sid && opts.reset !== true)
+    ? (activePausedRun || lastRunBySession.get(sid) || null)
+    : null;
+  const existingPausedTask = (activePausedRun && activePausedRun.waitingLead)
+    ? String(activePausedRun.effectiveTask || '').trim()
     : '';
-  const effectiveTask = overrideTask || String(plan.task || '').trim() || existingPausedTask;
+  const priorEffectiveTask = (priorRun && typeof priorRun.effectiveTask === 'string')
+    ? priorRun.effectiveTask.trim()
+    : '';
+  const priorRawPlanTask = (priorRun && typeof priorRun.rawPlanTask === 'string')
+    ? priorRun.rawPlanTask.trim()
+    : null;
+  const pausedRawPlanTask = (activePausedRun && typeof activePausedRun.rawPlanTask === 'string')
+    ? activePausedRun.rawPlanTask.trim()
+    : null;
+  // Inherit the prior run's actual task on partial retry (`retryFailed` / `fromNodes`)
+  // or paused-Lead resume ONLY when the canvas's own entry `plan.task` was not edited.
+  // If the user edited the canvas task, respect the new `rawPlanTask` and discard stale cache.
+  const canInheritPartial = priorRawPlanTask === null || rawPlanTask === priorRawPlanTask;
+  const canInheritPaused = pausedRawPlanTask === null || rawPlanTask === pausedRawPlanTask;
+  const effectiveTask = overrideTask
+    || (isPartialIntent
+      ? (canInheritPartial ? priorEffectiveTask : rawPlanTask)
+      : (canInheritPaused ? existingPausedTask : rawPlanTask))
+    || rawPlanTask
+    || existingPausedTask;
   if (!effectiveTask) {
     return { error: '请先在入口 Lead 节点填写「本次任务」，或在调用 canvas_workflow 时传入 task。' };
   }
@@ -1298,7 +1466,18 @@ async function executePlan(scope, plan, args, exec) {
 
   if (wantPartial && sid) {
     const base = state || lastRunBySession.get(sid);
-    if (base) {
+    const baseTask = (base && typeof base.effectiveTask === 'string') ? base.effectiveTask.trim() : '';
+    const baseRawTask = (base && typeof base.rawPlanTask === 'string') ? base.rawPlanTask.trim() : null;
+    const taskChanged = Boolean(
+      (overrideTask && baseTask && overrideTask !== baseTask)
+      || (baseRawTask !== null && rawPlanTask !== baseRawTask && effectiveTask !== baseTask),
+    );
+    if (taskChanged) {
+      // Explicit new task or edited canvas task differs from cached run's task: discard stale cache.
+      state = null;
+      runBySession.delete(sid);
+      lastRunBySession.delete(sid);
+    } else if (base) {
       const prevStats = base.nodeStats && typeof base.nodeStats === 'object' ? base.nodeStats : {};
       const carriedStats = {};
       for (const [k, v] of Object.entries(prevStats)) {
@@ -1461,6 +1640,7 @@ async function executePlan(scope, plan, args, exec) {
   if (typeof state.startedAt !== 'number') state.startedAt = Date.now();
   if (!state.nodeStats) state.nodeStats = {};
   state.effectiveTask = effectiveTask;
+  state.rawPlanTask = rawPlanTask;
   state.hadPlanTask = hadPlanTask;
   state.effectivePlan = plan;
   state.maxParallel = MAX_PARALLEL;
@@ -1479,6 +1659,8 @@ async function executePlan(scope, plan, args, exec) {
     if (!sid) return;
     touchMapLRU(lastRunBySession, sid, {
       sig: state.sig,
+      effectiveTask: state.effectiveTask || effectiveTask,
+      rawPlanTask: state.rawPlanTask !== undefined ? state.rawPlanTask : rawPlanTask,
       done: new Set(state.done),
       results: { ...state.results },
       labels: { ...state.labels },
@@ -1551,7 +1733,12 @@ async function executePlan(scope, plan, args, exec) {
 
   const runCtrl = new AbortController();
   const runSignal = runCtrl.signal;
-  const activeRec = { ctrl: runCtrl, childIds: new Set() };
+  const activeRec = {
+    ctrl: runCtrl,
+    childIds: new Set(),
+    nodeCtrls: new Map(),
+    nodeChildIds: new Map(),
+  };
   const parentSignal = exec && exec.signal;
   const onParentAbort = () => {
     try { runCtrl.abort('parent-abort'); } catch (_e) { /* ignore */ }
@@ -1587,7 +1774,9 @@ async function executePlan(scope, plan, args, exec) {
     // When `abortSessionRun` already finalized synchronously (or a fresh Run 2 has started),
     // skip writing so we never double-write `.run.json` or clobber Run 2.
     if (!sid || runBySession.get(sid) === state) {
-      if (state.done && state.done.size > 0) snapshotLastRun(true);
+      if ((state.done && state.done.size > 0) || (state.failed && Object.keys(state.failed).length > 0) || state.effectiveTask) {
+        snapshotLastRun(true);
+      }
       emitRunState('halted', null, state.haltedReason);
       if (sid) runBySession.delete(sid);
       saveStore();
@@ -1641,11 +1830,57 @@ async function executePlan(scope, plan, args, exec) {
         childId: (prevStat && prevStat.childId) || '',
         reason: '',
       };
-      const promise = spawnNode(scope, plan, node, state.results, agent, runSignal, sid, state.failed, state.pruned, loopCtx, activeRec)
+      const nodeCtrl = new AbortController();
+      const nodeSignal = nodeCtrl.signal;
+      const forwardRunAbort = () => {
+        try { nodeCtrl.abort('run-abort'); } catch (_e) { /* ignore */ }
+      };
+      if (runSignal.aborted) forwardRunAbort();
+      else runSignal.addEventListener('abort', forwardRunAbort, { once: true });
+      activeRec.nodeCtrls.set(node.id, nodeCtrl);
+      const rawSpawn = spawnNode(scope, plan, node, state.results, agent, nodeSignal, sid, state.failed, state.pruned, loopCtx, activeRec);
+      rawSpawn.catch(() => {});
+      const nodeAbortPromise = new Promise((resolve) => {
+        const onNodeAbort = () => {
+          const cset = activeRec.nodeChildIds.get(node.id);
+          const latestCid = cset && cset.size ? Array.from(cset)[cset.size - 1] : '';
+          resolve({
+            ok: false,
+            empty: false,
+            reason: 'stopped-by-user',
+            text: '【已由用户手动终止】该节点已被单独终止，其余并行节点继续执行。',
+            childId: latestCid,
+            modelUsed: formatModelLabel(node.provider, node.model),
+            fallbackUsed: false,
+            sessionContinued: false,
+          });
+        };
+        if (nodeSignal.aborted) onNodeAbort();
+        else nodeSignal.addEventListener('abort', onNodeAbort, { once: true });
+      });
+      const promise = Promise.race([rawSpawn, nodeAbortPromise])
         .then(
-          (outcome) => ({ node, outcome, startedAt: launchAt }),
+          (rawOutcome) => {
+            const outcome = (nodeSignal.aborted && !isAborted())
+              ? {
+                  ok: false,
+                  empty: false,
+                  reason: 'stopped-by-user',
+                  text: '【已由用户手动终止】该节点已被单独终止，其余并行节点继续执行。',
+                  childId: (rawOutcome && rawOutcome.childId) || '',
+                  modelUsed: (rawOutcome && rawOutcome.modelUsed) || formatModelLabel(node.provider, node.model),
+                  fallbackUsed: Boolean(rawOutcome && rawOutcome.fallbackUsed),
+                  sessionContinued: Boolean(rawOutcome && rawOutcome.sessionContinued),
+                }
+              : rawOutcome;
+            return { node, outcome, startedAt: launchAt };
+          },
           (err) => ({ node, startedAt: launchAt, outcome: { ok: false, reason: 'run-failed', text: '运行失败：' + String((err && err.message) || err) } }),
-        );
+        )
+        .finally(() => {
+          try { runSignal.removeEventListener('abort', forwardRunAbort); } catch (_e) { /* ignore */ }
+          if (activeRec.nodeCtrls.get(node.id) === nodeCtrl) activeRec.nodeCtrls.delete(node.id);
+        });
       inFlight.set(node.id, promise);
       launched += 1;
     }
@@ -1726,7 +1961,7 @@ async function executePlan(scope, plan, args, exec) {
         ...prevStat,
         label: node.label || node.id,
         kind: node.kind || 'agent',
-        status: !outcome.ok ? 'failed' : (outcome.empty ? 'empty' : 'done'),
+        status: !outcome.ok ? (outcome.reason === 'stopped-by-user' ? 'stopped' : 'failed') : (outcome.empty ? 'empty' : 'done'),
         endedAt: doneAt,
         durationMs: (prevStat.durationMs || 0) + attemptElapsed,
         model: outcome.modelUsed || prevStat.model || formatModelLabel(node.provider, node.model),
@@ -1742,6 +1977,7 @@ async function executePlan(scope, plan, args, exec) {
         const { branches, isDefaultBinary } = conditionBranches(node);
         if (!outcome.ok) {
           const failReason = outcome.reason || 'unknown';
+          const isUserStop = failReason === 'stopped-by-user';
           state.failed[node.id] = { id: node.id, label: node.label, reason: failReason };
           state.decisions[node.id] = {
             id: node.id,
@@ -1751,18 +1987,25 @@ async function executePlan(scope, plan, args, exec) {
             branch: '',
             branchLabel: '',
             pass: false,
-            failed: true,
-            reason: outcome.text || ('运行失败：' + failReason),
+            failed: !isUserStop,
+            ...(isUserStop ? { stopped: true } : {}),
+            reason: isUserStop ? '已被用户手动终止' : (outcome.text || ('运行失败：' + failReason)),
           };
-          state.results[node.id] = '【条件节点自身执行失败：' + failReason + '】' + (outcome.text ? ' ' + outcome.text : '');
+          state.results[node.id] = isUserStop
+            ? ('【条件节点已被用户手动终止】' + (outcome.text ? ' ' + outcome.text : ''))
+            : ('【条件节点自身执行失败：' + failReason + '】' + (outcome.text ? ' ' + outcome.text : ''));
           state.done.add(node.id);
-          // Never guess a branch when the judge itself crashed: block all outgoing branches.
+          // Never guess a branch when the judge itself crashed or was stopped: block all outgoing branches.
           for (const e of plan.edges || []) {
             if (e && e.from === node.id) state.blockedEdges.add(edgeKey(e));
           }
           const fallbackLead = nearestDownstreamLead(node.id);
           if (fallbackLead) {
-            state.fallbackLinks.push({ from: node.id, to: fallbackLead.id, label: node.label, failed: true, reason: failReason });
+            state.fallbackLinks.push(
+              isUserStop
+                ? { from: node.id, to: fallbackLead.id, label: node.label, stoppedByUser: true, reason: failReason }
+                : { from: node.id, to: fallbackLead.id, label: node.label, failed: true, reason: failReason },
+            );
             state.decisions[node.id].fallbackLead = fallbackLead.label;
             state.results[node.id] += '（未擅自选择分支，已直接转交至最近 Lead「' + fallbackLead.label + '」）';
             recomputeBranchPrune();
@@ -1770,8 +2013,11 @@ async function executePlan(scope, plan, args, exec) {
           } else {
             recomputeBranchPrune();
             emitRunState('running', null);
-            haltedReason = '条件节点「' + node.label + '」自身执行失败（' + failReason
-              + '），为避免误走分支已停止下游执行。';
+            // On surgical single-node user stop, do NOT set `haltedReason` so unrelated
+            // parallel sibling branches can still launch and finish their downstream work.
+            if (!isUserStop) {
+              haltedReason = '条件节点「' + node.label + '」自身执行失败（' + failReason + '），为避免误走分支已停止下游执行。';
+            }
           }
           continue;
         }
@@ -1955,9 +2201,32 @@ async function executePlan(scope, plan, args, exec) {
       }
       state.results[node.id] = outcome.text;
       if (!outcome.ok) {
-        state.failed[node.id] = { id: node.id, label: node.label, reason: outcome.reason || 'unknown' };
+        const failReason = outcome.reason || 'unknown';
+        state.failed[node.id] = { id: node.id, label: node.label, reason: failReason };
         delete state.loopWarmChild[node.id];
-        if (outcome.reason === 'activation-failed') activationFailCount += 1;
+        if (failReason === 'activation-failed') activationFailCount += 1;
+        if (failReason === 'stopped-by-user') {
+          state.done.add(node.id);
+          // Block outgoing edges of the individually stopped node so its exclusive downstream
+          // nodes are pruned by `recomputeBranchPrune()` without breaking convergent sibling
+          // fan-ins or paused-Lead reconciliation.
+          for (const e of plan.edges || []) {
+            if (e && e.from === node.id) state.blockedEdges.add(edgeKey(e));
+          }
+          const fallbackLead = nearestDownstreamLead(node.id);
+          if (fallbackLead) {
+            state.fallbackLinks.push({
+              from: node.id,
+              to: fallbackLead.id,
+              label: node.label,
+              stoppedByUser: true,
+              reason: failReason,
+            });
+          }
+          recomputeBranchPrune();
+          emitRunState('running', null);
+          continue;
+        }
       } else if (outcome.empty) {
         state.emptyOutputs[node.id] = { id: node.id, label: node.label };
         delete state.loopWarmChild[node.id];
@@ -1997,8 +2266,9 @@ async function executePlan(scope, plan, args, exec) {
       }));
     const jumpedEntries = (state.fallbackLinks || []).filter((fl) => fl.to === leadNode.id);
     const failedConds = jumpedEntries.filter((fl) => fl.failed).map((fl) => (fl.label || labelOf.get(fl.from) || fl.from) + '（' + (fl.reason || 'unknown') + '）');
+    const stoppedNodes = jumpedEntries.filter((fl) => fl.stoppedByUser).map((fl) => fl.label || labelOf.get(fl.from) || fl.from);
     const exhaustedConds = jumpedEntries.filter((fl) => fl.loopExhausted);
-    const unmatchedConds = jumpedEntries.filter((fl) => !fl.failed && !fl.loopExhausted).map((fl) => fl.label || labelOf.get(fl.from) || fl.from);
+    const unmatchedConds = jumpedEntries.filter((fl) => !fl.failed && !fl.loopExhausted && !fl.stoppedByUser).map((fl) => fl.label || labelOf.get(fl.from) || fl.from);
     const leadFb = state.loopFeedback[leadNode.id] || null;
     const fallbackParts = [];
     if (leadFb) {
@@ -2015,6 +2285,9 @@ async function executePlan(scope, plan, args, exec) {
     }
     if (failedConds.length) {
       fallbackParts.push('⚠ 条件节点（' + failedConds.join('、') + '）自身执行失败，未擅自选择分支，已跳过中间分支直接转交给你处理；也可调用 canvas_workflow({ retryFailed: true }) 复用上游缓存并只重跑该条件节点及其下游。');
+    }
+    if (stoppedNodes.length) {
+      fallbackParts.push('⏹ 节点（' + stoppedNodes.join('、') + '）已被用户单独终止，其下游子代理已跳过（其余并行分支已照常完成并保留缓存）；你可基于已有成果处理，或调用 canvas_workflow({ retryFailed: true }) 只重跑被终止的节点及其下游。');
     }
     if (unmatchedConds.length) {
       fallbackParts.push('⚠ 条件节点（' + unmatchedConds.join('、') + '）所有分支均未命中，已跳过中间分支直接转交给你处理。');
@@ -2297,12 +2570,17 @@ export function apply(ctx) {
         }), 'workflow-canvas: sync command');
         scope.effect(() => scope.commands.register({
           name: 'canvas-stop',
-          description: 'Stop any running or paused workflow canvas execution for this session.',
+          description: 'Stop the running/paused workflow canvas for this session, or a single running node when passed a nodeId.',
           recordInput: false,
-          handler: ({ agent }) => {
+          handler: ({ agent, rawInput }) => {
             try {
               const id = agent && agent.id !== undefined ? String(agent.id) : '';
               if (!id) return { kind: 'error', text: 'no session' };
+              const targetNodeId = typeof rawInput === 'string' ? rawInput.trim() : '';
+              if (targetNodeId) {
+                const res = abortSessionNode(cmdServices, id, targetNodeId);
+                return { kind: 'success', text: res.stopped ? ('node stopped: ' + targetNodeId) : ('node not running: ' + targetNodeId) };
+              }
               abortSessionRun(cmdServices, id, agent);
               return { kind: 'success', text: 'workflow stopped' };
             } catch (error) {
@@ -2319,57 +2597,25 @@ export function apply(ctx) {
       try {
         scope.effect(() => scope.tools.register({
           name: 'canvas_generate',
-          description: 'Build a workflow canvas from a node/edge sketch. Entry Lead (id="lead") is auto-created for task — wire first-wave nodes from "lead". Only non-entry Leads pause. Load `workflow-canvas` skill for full field/link rules.',
+          description: 'Replace canvas with a node/edge/comment sketch (auto-creates entry id="lead"; load `workflow-canvas` skill for full fields).',
           parameters: {
             type: 'object',
             properties: {
-              task: { type: 'string', description: 'Top-level task on entry Lead.' },
-              refs: { type: 'array', description: 'Global reference paths/URLs/rules.', items: { type: 'string' } },
+              task: { type: 'string' },
+              refs: { type: 'array', items: { type: 'string' } },
               nodes: {
                 type: 'array',
-                description: 'Non-entry nodes (give each id or ref).',
-                items: {
-                  type: 'object',
-                  properties: {
-                    id: { type: 'string' },
-                    ref: { type: 'string' },
-                    entry: { type: 'boolean' },
-                    kind: { type: 'string', enum: ['agent', 'lead', 'condition'] },
-                    label: { type: 'string' },
-                    role: { type: 'string' },
-                    task: { type: 'string' },
-                    provider: { type: 'string' },
-                    model: { type: 'string' },
-                    reasoning: { type: 'string' },
-                    preset: { type: 'string' },
-                    structured: { type: 'boolean' },
-                    keepSession: { type: 'boolean' },
-                    fallbackModel: { type: 'string' },
-                    fallbackProvider: { type: 'string' },
-                    refs: { type: 'array', items: { type: 'string' } },
-                    branches: { type: 'array', description: 'Condition switch/case branches (2+).', items: {} },
-                    multiMatch: { type: 'boolean', description: 'Condition: match multiple branches.' },
-                  },
-                },
+                description: 'Non-entry nodes: {id, kind:"agent|lead|condition", label, role, model?, preset?, branches?, refs?, ...}.',
+                items: { type: 'object' },
               },
               edges: {
                 type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    from: { type: 'string' },
-                    to: { type: 'string' },
-                    type: { type: 'string', enum: ['prompt', 'structured', 'session-ref'] },
-                    branch: { type: 'string', description: 'Condition branch id ("true"/"false" or custom).' },
-                    loop: { type: 'boolean', description: 'Condition retry back-edge to strict ancestor.' },
-                    maxIterations: { type: 'integer', minimum: 1, maximum: 10 },
-                  },
-                  required: ['from', 'to'],
-                },
+                description: '{from, to, type?:"prompt|structured|session-ref", branch?, loop?, maxIterations?}.',
+                items: { type: 'object' },
               },
               comments: {
                 type: 'array',
-                description: 'Optional comment frames/notes: {id?, title, body?, color?, fontSize?, nodeIds?}.',
+                description: 'Frames/notes: {id?, title, body?, color?, fontSize?, nodeIds?}.',
                 items: { type: 'object' },
               },
             },
@@ -2466,17 +2712,17 @@ export function apply(ctx) {
       try {
         scope.effect(() => scope.tools.register({
           name: 'canvas_patch',
-          description: 'Edit the current canvas in place (keeps layout): update/add/remove nodes, links, and comments. Prefer over canvas_generate for edits.',
+          description: 'Edit canvas in place (keeps layout). Prefer over canvas_generate; call canvas_inspect first if ids unknown.',
           parameters: {
             type: 'object',
             properties: {
-              task: { type: 'string', description: 'Entry Lead task.' },
-              refs: { type: 'array', description: 'Replace global refs.', items: { type: 'string' } },
-              nodes: { type: 'array', description: 'Nodes to merge by id or add.', items: { type: 'object' } },
+              task: { type: 'string' },
+              refs: { type: 'array', items: { type: 'string' } },
+              nodes: { type: 'array', items: { type: 'object' } },
               removeNodes: { type: 'array', items: { type: 'string' } },
               edges: { type: 'array', items: { type: 'object' } },
-              removeEdges: { type: 'array', description: 'Match by from/to.', items: { type: 'object' } },
-              comments: { type: 'array', description: 'Comments to upsert by id or add ({id?, title, body?, color?, fontSize?, nodeIds?}).', items: { type: 'object' } },
+              removeEdges: { type: 'array', items: { type: 'object' } },
+              comments: { type: 'array', items: { type: 'object' } },
               removeComments: { type: 'array', items: { type: 'string' } },
             },
           },
@@ -2601,7 +2847,7 @@ export function apply(ctx) {
       try {
         scope.effect(() => scope.tools.register({
           name: 'canvas_inspect',
-          description: 'Read current session canvas (enabled, presetName, task, nodes, links, comments, paused). Call before canvas_patch.',
+          description: 'Read current session canvas (enabled, preset, task, nodes, links, comments, paused).',
           parameters: {
             type: 'object',
             properties: {},
@@ -2699,14 +2945,14 @@ export function apply(ctx) {
       try {
         scope.effect(() => scope.tools.register({
           name: 'canvas_preset',
-          description: 'List/apply workflow presets or templates, or toggle the session canvas on/off (works when disabled; confirm before switching mismatched workflows).',
+          description: 'List/apply presets or templates, or toggle canvas ON/OFF (works while disabled).',
           parameters: {
             type: 'object',
             properties: {
               action: { type: 'string', enum: ['list', 'apply', 'toggle'] },
-              name: { type: 'string', description: 'Preset name or template id (for apply).' },
-              enabled: { type: 'boolean', description: 'Enable/disable state (required for toggle; default true for apply).' },
-              task: { type: 'string', description: 'Optional entry task override (for apply).' },
+              name: { type: 'string', description: 'Preset/template (apply).' },
+              enabled: { type: 'boolean', description: 'ON/OFF state (toggle/apply).' },
+              task: { type: 'string', description: 'Task override (apply).' },
             },
             required: ['action'],
           },
@@ -2790,17 +3036,17 @@ export function apply(ctx) {
       try {
         scope.effect(() => scope.tools.register({
           name: 'canvas_workflow',
-          description: 'Run, resume (leadResult), or cancel the session workflow canvas. Executes parallel waves, condition pruning & retry loops; pauses at intermediate Lead nodes with status "need-lead".',
+          description: 'Run, resume (leadResult), retry, or cancel the enabled workflow canvas.',
           parameters: {
             type: 'object',
             properties: {
-              leadResult: { type: 'string', description: 'Your output to resume a paused Lead step.' },
-              task: { type: 'string', description: 'Optional task override for this run.' },
-              cancel: { type: 'boolean', description: 'Abort active or paused run.' },
-              reset: { type: 'boolean', description: 'Discard paused state and restart.' },
-              retryFailed: { type: 'boolean', description: 'Reuse succeeded nodes; re-run failed/unfinished + downstream.' },
-              fromNodes: { type: 'array', items: { type: 'string' }, description: 'Re-run specified node ids/labels + downstream.' },
-              clearMemory: { type: 'boolean', description: 'Reset saved keepSession child sessions.' },
+              leadResult: { type: 'string', description: 'Resume paused Lead.' },
+              task: { type: 'string', description: 'Override entry task.' },
+              cancel: { type: 'boolean' },
+              reset: { type: 'boolean' },
+              retryFailed: { type: 'boolean', description: 'Reuse ok cache; re-run failed/stopped.' },
+              fromNodes: { type: 'array', items: { type: 'string' } },
+              clearMemory: { type: 'boolean' },
               maxParallel: { type: 'integer', minimum: 1, maximum: 8 },
             },
             additionalProperties: false,
@@ -2840,15 +3086,24 @@ export function apply(ctx) {
                 return '## ' + (labels[id] || id) + '\n' + text;
               });
               const body = blocks.length ? blocks.join('\n\n') : '（暂无上游结果）';
-              const failedList = Array.isArray(v.failed) && v.failed.length
-                ? '\n\n⚠ 失败节点：' + v.failed.map((f) => (f.label || f.id) + '（' + (f.reason || 'unknown') + '）').join('、')
-                : '';
+              const failedEntries = Array.isArray(v.failed) ? v.failed : [];
+              const stoppedItems = failedEntries.filter((f) => f && f.reason === 'stopped-by-user');
+              const erroredItems = failedEntries.filter((f) => f && f.reason !== 'stopped-by-user');
+              const failedList = (erroredItems.length
+                ? '\n\n⚠ 失败节点：' + erroredItems.map((f) => (f.label || f.id) + '（' + (f.reason || 'unknown') + '）').join('、')
+                : '')
+                + (stoppedItems.length
+                  ? '\n\n⏹ 已单独终止节点：' + stoppedItems.map((f) => f.label || f.id).join('、')
+                  : '');
               const emptyList = Array.isArray(v.emptyOutputs) && v.emptyOutputs.length
                 ? '\n\n⚠ 未返回交付文本的节点（请核查其实际产物，切勿直接当作已完成）：'
                   + v.emptyOutputs.map((e) => e.label || e.id).join('、')
                 : '';
               const decisionList = Array.isArray(v.decisions) && v.decisions.length
                 ? '\n\n条件分支判决：' + v.decisions.map((d) => {
+                  if (d.stopped) {
+                    return (d.label || d.id) + ' → ⏹ 已被用户手动终止';
+                  }
                   if (d.failed) {
                     return (d.label || d.id) + ' → ⚠ 自身执行失败' + (d.reason ? '（' + d.reason + '）' : '');
                   }
@@ -3016,6 +3271,7 @@ export {
   cleanupStaleCanvasFiles,
   buildRunSummarySnapshot,
   abortSessionRun,
+  abortSessionNode,
   runPlan,
   executePlan,
 };
