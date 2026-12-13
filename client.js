@@ -196,7 +196,14 @@ window.__ModuleLoader__.load({
         addAgent: '+ 子代理', addLead: '+ Lead', addCond: '+ 条件', undo: '↶ 撤销', redo: '↷ 重做', sync: '↥ 同步',
         enabled: '● 已启用', disabled: '○ 已禁用', save: '☆ 保存',
         presets: '☰ 预设',
-        pickModel: '选择模型', loadingModels: '加载中…', defaultEffort: '默认',
+        loadingModels: '加载中…', defaultEffort: '默认', providerDefault: 'Default',
+        modelDefault: '默认（与主对话一致）', modelDefaultShort: '默认',
+        providerAccount: 'DeepSeek 账号',
+        tipModelDefault: '不指定模型：跟随主对话当前模型与思考档位',
+        tipReasoningDefaultInherit: '默认推理等级：跟随主对话当前档位',
+        tipReasoningDefaultModel: '默认推理等级：该模型声明的默认档位',
+        tipReasoningProviderDefault: '默认推理等级：使用提供方默认档位（Default）',
+        tipReasoningOffHidden: '主对话对 DeepSeek 官方模型隐藏了 off 档位；如需与主对话一致，请改回默认',
         leadThis: 'Lead（本对话）',
         tipSocketOut: '通用输入口（接收 prompt / structured / session / 条件分支）；拖出可断开最近一条连线',
         tipSocketIn: '从这里拖出连线 / 也可以把输入口拖到这里',
@@ -232,6 +239,7 @@ window.__ModuleLoader__.load({
         fallbackModel: '备用',
         stPending: '未执行', stRunning: '进行中', stDone: '已完成', stFailed: '失败', stStopped: '已终止',
         stOrphan: '未连通', stLead: '由对话执行', stLeadReady: '待拍板',
+        stDelivering: '交付中', stDeliveryAborted: '交付中止', stDeliveryFailed: '交付失败', stDeliveryEmpty: '无输出', stDeliveryUnknown: '已完成·未确认',
         presetEmpty: '保存后可在任意新对话一键载入', del: '删除这个预设',
         presetSaveTitle: '保存当前画布（可在新会话一键载入）',
         presetNamePh: '起个名字后回车保存…',
@@ -430,7 +438,7 @@ window.__ModuleLoader__.load({
         importBad: '画布数据格式不对',
         tipSync: '把当前画布同步给 Host（会在对话里留一条同步记录）',
         tipUndo: '撤销上一步结构改动', tipRedo: '重做上一步撤销的改动（Ctrl+Shift+Z / Ctrl+Y）', tipSave: '把当前画布保存为预设（可在新会话载入）',
-        tipPresets: '保存当前画布、跨会话复用，或载入内置模板', tipModel: '推理等级（默认 = 该模型声明的 defaultEffort）',
+        tipPresets: '保存当前画布、跨会话复用，或载入内置模板', tipModel: '推理等级（未指定时跟随主对话或使用模型默认档位）',
         tipMemory: '记忆：复用这个节点上一次的会话（跨运行及重启后可恢复）',
         memLatest: '最新',
         memLatestOpt: '自动（最新记忆）',
@@ -472,7 +480,14 @@ window.__ModuleLoader__.load({
         addAgent: '+ Subagent', addLead: '+ Lead', addCond: '+ Condition', undo: '↶ Undo', redo: '↷ Redo', sync: '↥ Sync',
         enabled: '● ON', disabled: '○ OFF', save: '☆ Save',
         presets: '☰ Presets',
-        pickModel: 'Pick a model', loadingModels: 'Loading…', defaultEffort: 'default',
+        loadingModels: 'Loading…', defaultEffort: 'Default', providerDefault: 'Default',
+        modelDefault: 'Default (same as main chat)', modelDefaultShort: 'Default',
+        providerAccount: 'DeepSeek Account',
+        tipModelDefault: 'No explicit model: follows the main chat\'s current model and reasoning effort',
+        tipReasoningDefaultInherit: 'Default reasoning: follows the main chat\'s current effort',
+        tipReasoningDefaultModel: 'Default reasoning: the model\'s declared default effort',
+        tipReasoningProviderDefault: 'Default reasoning: the provider\'s default effort',
+        tipReasoningOffHidden: 'The main chat hides the off level for DeepSeek\'s own routes; switch back to Default for consistency',
         leadThis: 'Lead (this chat)',
         tipSocketOut: 'Universal input (accepts prompt / structured / session / branch); drag away to detach latest link',
         tipSocketIn: 'Drag out to link, or drop an input here',
@@ -503,11 +518,12 @@ window.__ModuleLoader__.load({
         model: 'Model', reason: 'Reasoning', role: 'Role', task: 'Task', taskPh: 'Task, e.g. classify these reports and suggest actions',
         rolePhLead: 'What I do in this step', rolePhAgent: 'What this subagent does',
         memory: 'Memory', scope: 'Scope',
-        sep: ': ', on: 'on', off: 'off', none: 'none',
+        sep: ': ', on: 'on', off: 'off', none: 'None',
         scopeMinimal: 'minimal (read-only thinking)', scopeStandard: 'standard (all tools)',
         fallbackModel: 'Fallback',
         stPending: 'Pending', stRunning: 'Running', stDone: 'Done', stFailed: 'Failed', stStopped: 'Stopped',
         stOrphan: 'Unlinked', stLead: 'Runs in chat', stLeadReady: 'Ready',
+        stDelivering: 'Delivering', stDeliveryAborted: 'Delivery aborted', stDeliveryFailed: 'Delivery failed', stDeliveryEmpty: 'No output', stDeliveryUnknown: 'Done · unverified',
         presetEmpty: 'Saved canvases appear here in every new chat', del: 'Delete this preset',
         presetSaveTitle: 'Save current canvas (reuse in any new chat)',
         presetNamePh: 'Name this canvas…',
@@ -706,7 +722,7 @@ window.__ModuleLoader__.load({
         importBad: 'Canvas data is malformed',
         tipSync: 'Publish this canvas to the host (leaves one sync record in the chat)',
         tipUndo: 'Undo the last structural change', tipRedo: 'Redo the last undone change (Ctrl+Shift+Z / Ctrl+Y)', tipSave: 'Save this canvas as a preset (reusable in new chats)',
-        tipPresets: 'Save this canvas for new chats, or load a preset / starter template', tipModel: 'Reasoning effort (default = the model\'s defaultEffort)',
+        tipPresets: 'Save this canvas for new chats, or load a preset / starter template', tipModel: 'Reasoning effort (unset follows the main chat or the model default)',
         tipMemory: 'Memory: reuse this node\'s previous session (persisted across runs and restarts)',
         memLatest: 'Latest',
         memLatestOpt: 'Auto (latest)',
@@ -745,7 +761,6 @@ window.__ModuleLoader__.load({
         runStPending: 'Pending',
       },
     };
-
 // ---- src/client/03-lang.js ----
     // === SECTION: lang — pick(), locale mapping, starter-collapsed pref, preset filtering ===
     /** Bilingual string for text read outside the component (tab titles, guide). */
@@ -1302,7 +1317,7 @@ window.__ModuleLoader__.load({
         padding: '3px 7px', borderRadius: '4px', fontSize: '10px', cursor: 'pointer',
         color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       },
-      menuHead: { padding: '6px 8px 2px', fontSize: '10px', color: C.dim, textTransform: 'uppercase', letterSpacing: '0.04em' },
+      menuHead: { padding: '6px 8px 2px', fontSize: '10px', color: C.dim, letterSpacing: '0.04em' },
 
       band: { position: 'absolute', left: 0, right: 0, top: SOCKET_BAND_TOP + 'px' },
       row: { position: 'relative', height: ROW_H + 'px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
@@ -1351,6 +1366,10 @@ window.__ModuleLoader__.load({
         position: 'absolute',
         boxSizing: 'border-box',
         userSelect: 'none',
+      },
+      commentSel: {
+        boxShadow: '0 0 0 2px ' + C.accent + ', 0 4px 18px rgba(47,129,247,0.18)',
+        borderRadius: '10px',
       },
       commentBody: {
         position: 'absolute',
@@ -1504,7 +1523,6 @@ window.__ModuleLoader__.load({
         userSelect: 'text',
       },
     };
-
 // ---- src/client/05-comments.js ----
     // === SECTION: comments-selection — host ctx, refs/comments normalization, menu clamp, selection clone ===
     let hostCtx = null;
@@ -1551,7 +1569,7 @@ window.__ModuleLoader__.load({
         const h = typeof c.h === 'number' && Number.isFinite(c.h)
           ? Math.max(COMMENT_MIN_H, Math.min(4000, Math.round(c.h)))
           : COMMENT_DEFAULT_H;
-        const color = COMMENT_COLORS.some((p) => p.id === c.color) ? c.color : 'gray';
+        const color = COMMENT_COLORS.some((p) => p.id === c.color) ? c.color : 'blue';
         const fontSize = Object.prototype.hasOwnProperty.call(COMMENT_FONT_SIZES, c.fontSize) ? c.fontSize : 'md';
         out.push({
           id,
@@ -1729,7 +1747,7 @@ window.__ModuleLoader__.load({
           h = COMMENT_DEFAULT_H;
           noteIdx += 1;
         }
-        const defaultColor = matched.length ? 'blue' : 'amber';
+        const defaultColor = 'blue';
         const color = COMMENT_COLORS.some((p) => p.id === raw.color)
           ? raw.color
           : ((prev && prev.color) || defaultColor);
@@ -1849,7 +1867,6 @@ window.__ModuleLoader__.load({
       }
       return { next: cur.includes(id) ? cur : [id], toggledOff: false };
     }
-
 // ---- src/client/06-run-state.js ----
     // === SECTION: run-state-ui — socket helpers, run/stop button state, Lead statuses, loop progress ===
     function socketCenterY(i) {
@@ -1898,7 +1915,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Compute the Entry Lead "▶ Run" button state, label, disabled flag, and tooltip. */
-    function entryRunButtonState({ enabled, task, sessionRunning, waitingLead, triggering, lang }) {
+    function entryRunButtonState({ enabled, task, sessionRunning, waitingLead, triggering, deliveryPending, lang }) {
       const en = lang === 'en';
       if (!enabled) {
         return {
@@ -1908,6 +1925,16 @@ window.__ModuleLoader__.load({
           title: en
             ? 'Turn on ● ON in the top-left corner to enable this canvas first'
             : '请先点亮左上角 ● ON 启用画布',
+        };
+      }
+      if (deliveryPending) {
+        return {
+          state: 'delivering',
+          disabled: true,
+          label: en ? 'Awaiting reply…' : '等待本轮回复…',
+          title: en
+            ? 'The workflow finished; the main chat is still writing the Lead’s final reply. It becomes Done when that reply completes.'
+            : '流程已执行完，主对话正在输出 Lead 的最终回复；回复结束后才会标记为已完成。',
         };
       }
       if (sessionRunning || triggering) {
@@ -1992,7 +2019,8 @@ window.__ModuleLoader__.load({
     function deriveLeadStatuses({ enabled, nodes, edges, statusById, sessionRunning, runState, reachableIds }) {
       const leadReadyIds = new Set();
       const leadDoneIds = new Set();
-      if (!enabled) return { leadReadyIds, leadDoneIds };
+      const leadDeliveryStates = new Map();
+      if (!enabled) return { leadReadyIds, leadDoneIds, leadDeliveryStates };
 
       const nodeList = Array.isArray(nodes) ? nodes : [];
       const edgeList = forwardEdgesUI(edges);
@@ -2012,11 +2040,41 @@ window.__ModuleLoader__.load({
         leadReadyIds.add(runState.waitingLead.id);
       }
 
+      // Terminal-Lead delivery is authoritative over `done`: the engine finished, but the
+      // Lead's answer is written by the root conversation afterwards.
+      const delivery = runState && runState.delivery && typeof runState.delivery === 'object'
+        ? runState.delivery
+        : null;
+      if (delivery && delivery.leadId !== undefined && delivery.leadId !== null) {
+        const lid = String(delivery.leadId);
+        const ds = typeof delivery.state === 'string' ? delivery.state : '';
+        leadReadyIds.delete(lid);
+        if (ds === 'delivered') {
+          leadDoneIds.add(lid);
+          leadDeliveryStates.set(lid, 'delivered');
+        } else if (ds === 'pending') {
+          leadDoneIds.delete(lid);
+          leadDeliveryStates.set(lid, 'delivering');
+        } else if (ds === 'aborted') {
+          leadDoneIds.delete(lid);
+          leadDeliveryStates.set(lid, 'aborted');
+        } else if (ds === 'failed' || ds === 'incomplete') {
+          leadDoneIds.delete(lid);
+          leadDeliveryStates.set(lid, 'failed');
+        } else if (ds === 'empty') {
+          leadDoneIds.delete(lid);
+          leadDeliveryStates.set(lid, 'empty');
+        } else {
+          leadDoneIds.delete(lid);
+          leadDeliveryStates.set(lid, 'unknown');
+        }
+      }
+
       // If the backend reported a terminal or explicit paused runState, treat it as authoritative
       // instead of guessing ready Leads from historical child statuses.
       const authoritativeStatus = runState && typeof runState.status === 'string' ? runState.status : '';
       if (authoritativeStatus === 'halted' || authoritativeStatus === 'done' || authoritativeStatus === 'idle' || authoritativeStatus === 'need-lead') {
-        return { leadReadyIds, leadDoneIds };
+        return { leadReadyIds, leadDoneIds, leadDeliveryStates };
       }
 
       const hasCondNode = nodeList.some((x) => x && x.kind === 'condition');
@@ -2044,7 +2102,7 @@ window.__ModuleLoader__.load({
           else leadDoneIds.add(n.id);
         }
       }
-      return { leadReadyIds, leadDoneIds };
+      return { leadReadyIds, leadDoneIds, leadDeliveryStates };
     }
 
     /**
@@ -2136,7 +2194,6 @@ window.__ModuleLoader__.load({
         nodeTip: statusLine,
       };
     }
-
 // ---- src/client/07-run-summary.js ----
     // === SECTION: run-summary — duration format, run summary view and markdown ===
     /** Format millisecond durations cleanly for badges, KPI cards and Markdown tables. */
@@ -2168,7 +2225,11 @@ window.__ModuleLoader__.load({
       const sum = runState.summary && typeof runState.summary === 'object' ? runState.summary : null;
       const status = runState.status || (sum && sum.status) || 'running';
       const waitingLead = runState.waitingLead || null;
-      const isLive = status === 'running' || status === 'need-lead';
+      const delivery = runState.delivery && typeof runState.delivery === 'object' ? runState.delivery : null;
+      // Engine-done terminal Lead: the root conversation may still be writing its answer.
+      const deliveryPending = Boolean(delivery && delivery.state === 'pending'
+        && typeof delivery.startedAt === 'number' && status === 'done');
+      const isLive = status === 'running' || status === 'need-lead' || deliveryPending;
 
       let rows = [];
       let minNodeStart = null;
@@ -2264,11 +2325,16 @@ window.__ModuleLoader__.load({
       const startedAt = (sum && typeof sum.startedAt === 'number')
         ? sum.startedAt
         : (minNodeStart !== null ? minNodeStart : (fb && typeof fb.startedAt === 'number' ? fb.startedAt : null));
-      const endedAt = (sum && typeof sum.endedAt === 'number')
+      let endedAt = (sum && typeof sum.endedAt === 'number')
         ? sum.endedAt
         : (!isLive && maxNodeEnd !== null
           ? maxNodeEnd
           : (!isLive && fb && typeof fb.endedAt === 'number' ? fb.endedAt : null));
+      if (deliveryPending) {
+        endedAt = null;
+      } else if (delivery && delivery.state !== 'unknown' && typeof delivery.endedAt === 'number') {
+        endedAt = endedAt !== null ? Math.max(endedAt, delivery.endedAt) : delivery.endedAt;
+      }
       const elapsedMs = startedAt !== null
         ? Math.max(0, (endedAt !== null ? endedAt : (isLive ? clock : (runState.at || clock))) - startedAt)
         : (maxNodeMs > 0 ? maxNodeMs : null);
@@ -2394,7 +2460,6 @@ window.__ModuleLoader__.load({
       }
       return lines.join('\n');
     }
-
 // ---- src/client/08-geometry.js ----
     // === SECTION: geometry-loops-layout — branches, socket/edge geometry, loop analysis, topo, layout ===
     function isCustomBranches(node) {
@@ -3987,6 +4052,25 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // DSH's composer orders DeepSeek's own routes first and keeps third-party
+    // providers in catalog order; the canvas menu mirrors that exactly.
+    const MODEL_PROVIDER_ORDER = ['deepseek-account', 'deepseek-official'];
+    const orderModelGroups = (groups) => {
+      const list = Array.isArray(groups) ? groups.filter(Boolean) : [];
+      const rank = (group) => {
+        const i = MODEL_PROVIDER_ORDER.indexOf(group && group.id);
+        return i === -1 ? MODEL_PROVIDER_ORDER.length : i;
+      };
+      return list
+        .map((group, i) => ({ group, i }))
+        .sort((a, b) => rank(a.group) - rank(b.group) || a.i - b.i)
+        .map((entry) => entry.group);
+    };
+    const modelProviderName = (group, translate) => {
+      if (group && group.id === 'deepseek-account') return translate('providerAccount');
+      return (group && (group.name || group.id)) || '';
+    };
+
     // === SECTION: workflow-canvas — WorkflowCanvas component: refs, state, effects, handlers, render ===
     function WorkflowCanvas(props) {
       const sessionId = props && props.sessionId;
@@ -4008,6 +4092,7 @@ window.__ModuleLoader__.load({
       const [commentBodyEditId, setCommentBodyEditId] = useState(null);
       const [nodeTitleEditId, setNodeTitleEditId] = useState(null);
       const [selectedIds, setSelectedIds] = useState([]);
+      const [selectedCommentIds, setSelectedCommentIds] = useState([]);
       const [marquee, setMarquee] = useState(null);
       const [dragging, setDragging] = useState(false);
       const [syncNote, setSyncNote] = useState('');
@@ -4044,6 +4129,8 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = useState('');
       const [models, setModels] = useState(() => cachedModels);
       const [modelsLoading, setModelsLoading] = useState(() => cachedModels.length === 0);
+      // Main-chat selection, used when a node inherits the model (and its reasoning levels).
+      const [mainSelection, setMainSelection] = useState(null);
       const [openModelFor, setOpenModelFor] = useState(null);
       const [enabled, setEnabled] = useState(() => Boolean(initial && initial.enabled));
       const [direction, setDirection] = useState(initialDir);
@@ -4193,6 +4280,8 @@ window.__ModuleLoader__.load({
       commentsRef.current = comments;
       const selectedIdsRef = useRef(selectedIds);
       selectedIdsRef.current = selectedIds;
+      const selectedCommentIdsRef = useRef(selectedCommentIds);
+      selectedCommentIdsRef.current = selectedCommentIds;
       const skipDirtyOnce = useRef(false);
       const syncAfterRemoteRef = useRef(false);
       const staleChildIds = useRef(new Set());
@@ -4309,11 +4398,13 @@ window.__ModuleLoader__.load({
 
       const flattenModelGroups = (groups) => {
         const flat = [];
-        for (const group of (Array.isArray(groups) ? groups : [])) {
+        for (const group of orderModelGroups(groups)) {
           for (const model of (group && Array.isArray(group.models) ? group.models : [])) {
             flat.push({
               provider: group.id,
-              providerName: group.name,
+              // Keep the catalog's raw name here; the localized label is applied at render
+              // time so an in-place DSH locale switch updates the menu without a refetch.
+              providerName: (group && (group.name || group.id)) || '',
               model: model.id,
               modelName: model.name,
               efforts: (model.reasoning && model.reasoning.efforts) || [],
@@ -4325,16 +4416,31 @@ window.__ModuleLoader__.load({
       };
 
       const fetchRemoteModelCatalog = (isAlive) => {
-        const remote = hostCtx && hostCtx.remote && hostCtx.remote.session;
-        if (!remote || typeof remote.modelCatalog !== 'function') {
+        // DSH 0.3: the catalog lives on the `models` Remote namespace;
+        // `remote.session.modelCatalog()` was removed in 0.2.3-alpha.3.
+        // Resolve lazily so a missing namespace never fails plugin load.
+        let modelsRemote = null;
+        try {
+          if (hostCtx && typeof hostCtx.get === 'function') {
+            modelsRemote = hostCtx.get('remote.models') || null;
+          }
+        } catch (_e) { /* service absent */ }
+        if (!modelsRemote) {
+          try {
+            modelsRemote = (hostCtx && hostCtx.remote && hostCtx.remote.models) || null;
+          } catch (_e) { /* proxy refuses unknown namespaces */ }
+        }
+        if (!modelsRemote || typeof modelsRemote.catalog !== 'function') {
           if (isAlive()) setModelsLoading(false);
           return;
         }
-        remote.modelCatalog().then((res) => {
+        modelsRemote.catalog().then((res) => {
           if (!isAlive() || !res || !res.ok) return;
           const flat = flattenModelGroups(res.value && res.value.groups);
           cachedModels = flat;
           setModels(flat);
+          const mainSel = res.value && (res.value.default || res.value.current);
+          if (mainSel) setMainSelection(mainSel);
         }).catch(() => {}).finally(() => {
           if (isAlive()) setModelsLoading(false);
         });
@@ -4357,6 +4463,7 @@ window.__ModuleLoader__.load({
               if (!alive) return;
               try {
                 const snap = dir.store.getSnapshot();
+                if (snap) setMainSelection(snap.pending || snap.current || null);
                 if (snap && Array.isArray(snap.groups)) {
                   const flat = flattenModelGroups(snap.groups);
                   if (flat.length > 0 || !snap.pending) {
@@ -4402,6 +4509,7 @@ window.__ModuleLoader__.load({
               : null;
             if (dir && dir.store && typeof dir.store.getSnapshot === 'function') {
               const snap = dir.store.getSnapshot();
+              if (snap) setMainSelection(snap.pending || snap.current || null);
               if (snap && Array.isArray(snap.groups)) {
                 const flat = flattenModelGroups(snap.groups);
                 if (flat.length > 0 || !snap.pending) {
@@ -4412,7 +4520,7 @@ window.__ModuleLoader__.load({
                 }
               }
             }
-          } catch (_e) { /* fall back to remote modelCatalog */ }
+          } catch (_e) { /* fall back to remote.models.catalog */ }
           if (!syncedFromDir) fetchRemoteModelCatalog(() => alive);
         }
         const onDown = (ev) => {
@@ -4560,7 +4668,7 @@ window.__ModuleLoader__.load({
 
       /**
        * Unified Stop action for both in-flight executions (#11) and paused Lead gates (#13),
-       * using DSH 0.2.2 verified APIs:
+       * using DSH 0.3.0-rc.1 verified APIs:
        *   - `face.command('/canvas-stop')` (executes concurrently even while running; triggers
        *     backend `subagents.interrupt` + `drainDescendants([agent])` + `agent.cancel` + clears waitingLead)
        *   - `remote.subagents.interruptByUser(childId)` for every live subagent
@@ -5497,9 +5605,12 @@ window.__ModuleLoader__.load({
 
       const deleteSelected = () => {
         const curSel = selectedIdsRef.current;
-        if (!curSel.length) return;
         const targets = curSel.filter((id) => id !== 'lead');
-        if (!targets.length) { flash(t('leadLocked')); return; }
+        const dropComments = new Set(selectedCommentIdsRef.current);
+        if (!targets.length && !dropComments.size) {
+          if (curSel.length) flash(t('leadLocked'));
+          return;
+        }
         const drop = new Set(targets);
         pushSnapshot();
         const nextNodes = nodesRef.current.filter((n) => !drop.has(n.id));
@@ -5507,10 +5618,20 @@ window.__ModuleLoader__.load({
         const { edges: cleaned } = pruneInvalidLoopEdges(nextNodes, remainingEdges);
         setNodes(nextNodes);
         setEdges(cleaned);
+        if (dropComments.size) {
+          setComments((cs) => cs.filter((c) => !dropComments.has(c.id)));
+          setCommentEditFor(null);
+          setCommentTitleEditId(null);
+          setCommentBodyEditId(null);
+        }
         setSelectedIds([]);
+        setSelectedCommentIds([]);
         setLoopEditEdgeId(null);
         setNodeTitleEditId(null);
-        flash(targets.length === 1 ? t('deletedNode') : t('deletedNodes') + ' ×' + targets.length);
+        const parts = [];
+        if (targets.length) parts.push(targets.length === 1 ? t('deletedNode') : t('deletedNodes') + ' ×' + targets.length);
+        if (dropComments.size) parts.push(t('commentDeleted'));
+        flash(parts.join(' · '));
       };
 
       const duplicateSelected = () => {
@@ -5651,7 +5772,7 @@ window.__ModuleLoader__.load({
           h: box.h,
           title: wrapped.length ? t('commentDefaultTitle') : t('commentNoteTitle'),
           body: '',
-          color: wrapped.length ? 'blue' : 'amber',
+          color: 'blue',
           fontSize: 'md',
           zoomScale: true,
         };
@@ -5740,6 +5861,14 @@ window.__ModuleLoader__.load({
         setCommentTitleEditId(null);
         setCommentBodyEditId(null);
         setNodeTitleEditId(null);
+        const additive = Boolean(e.shiftKey || e.ctrlKey || e.metaKey);
+        const already = selectedCommentIdsRef.current.includes(cm.id);
+        if (additive && already) {
+          setSelectedCommentIds(selectedCommentIdsRef.current.filter((id) => id !== cm.id));
+          return;
+        }
+        setSelectedCommentIds(additive ? selectedCommentIdsRef.current.concat([cm.id]) : [cm.id]);
+        if (!additive) setSelectedIds([]);
         const p = pointTo(e);
         const moveNodes = e.altKey
           ? []
@@ -5847,6 +5976,7 @@ window.__ModuleLoader__.load({
         const additive = Boolean(e.shiftKey || e.ctrlKey || e.metaKey);
         const { next: group, toggledOff } = nextSelectionOnNodeClick(selectedIds, id, additive);
         setSelectedIds(group);
+        if (!additive) setSelectedCommentIds([]);
         setOpenModelFor(null);
         setAddMenu(null);
         setCtxMenu(null);
@@ -6283,7 +6413,7 @@ window.__ModuleLoader__.load({
           const delHit = matchesShortcut(ev, sc.delete)
             || (normalizeShortcut(sc.delete) === 'Delete' && !allBound.includes('Backspace') && matchesShortcut(ev, 'Backspace'));
           if (delHit) {
-            if (selectedIdsRef.current.length) {
+            if (selectedIdsRef.current.length || selectedCommentIdsRef.current.length) {
               ev.preventDefault();
               act.deleteSelected();
             }
@@ -6384,6 +6514,7 @@ window.__ModuleLoader__.load({
         setMarquee({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
         setDragging(true);
         if (selectedIds.length) setSelectedIds([]);
+        if (selectedCommentIds.length) setSelectedCommentIds([]);
         setOpenModelFor(null);
       };
 
@@ -6491,7 +6622,9 @@ window.__ModuleLoader__.load({
           const next = { x1: marquee.x1, y1: marquee.y1, x2: p.x, y2: p.y };
           setMarquee(next);
           // Live preview: highlight what the band currently covers.
-          setSelectedIds(hitTest(next));
+          const hit = hitTest(next);
+          setSelectedIds(hit.nodeIds);
+          setSelectedCommentIds(hit.commentIds);
         } else if (pending) {
           const p = pointTo(e);
           const snap = pending.dir === 'out'
@@ -6578,7 +6711,9 @@ window.__ModuleLoader__.load({
           const finalRect = endPt
             ? { x1: marquee.x1, y1: marquee.y1, x2: endPt.x, y2: endPt.y }
             : marquee;
-          setSelectedIds(hitTest(finalRect));
+          const hit = hitTest(finalRect);
+          setSelectedIds(hit.nodeIds);
+          setSelectedCommentIds(hit.commentIds);
           setMarquee(null);
         }
         if (panDrag.current) {
@@ -7256,15 +7391,41 @@ window.__ModuleLoader__.load({
         }
         return models.find((m) => m.model === node.model);
       };
+      const mainModelEntry = () => {
+        if (!mainSelection) return undefined;
+        return models.find((m) => m.provider === mainSelection.provider && m.model === mainSelection.model)
+          || models.find((m) => m.model === mainSelection.model);
+      };
+      // A node without an explicit model inherits the main chat's route, so its reasoning
+      // levels must come from that route rather than a generic fallback list.
+      const reasoningEntry = (node) => modelEntry(node) || (!node.model ? mainModelEntry() : undefined);
+      // Mirrors DSH's composer policy (dsh-client-ui-model-selection): DeepSeek's own routes
+      // hide the `off` level unless it is the model's declared default, because thinking-off
+      // conversations give poor results. The node card must follow the same policy.
+      const OFF_HIDDEN_PROVIDERS = new Set(['deepseek-account', 'deepseek-official']);
+      const reasoningPolicy = (node) => {
+        const entry = reasoningEntry(node);
+        const provider = node.model
+          ? (node.provider || (entry && entry.provider) || '')
+          : ((mainSelection && mainSelection.provider) || (entry && entry.provider) || '');
+        const hidesOff = OFF_HIDDEN_PROVIDERS.has(provider);
+        const defaultEffort = entry && entry.defaultEffort;
+        return { entry, hidesOff, defaultEffort, offHidden: hidesOff && defaultEffort !== 'off' };
+      };
       const modelLabel = (node) => {
         const hit = modelEntry(node);
-        return hit ? (hit.modelName || hit.model) : (node.model || t('pickModel'));
+        return hit ? (hit.modelName || hit.model) : (node.model || t('modelDefaultShort'));
       };
       // Reasoning ids are adapter-declared per model; '' means "use the model default".
       const reasoningOptions = (node) => {
-        const hit = modelEntry(node);
-        const ids = ((hit && hit.efforts) || []).map((e) => e.id);
-        return ['', ...(ids.length ? ids : REASONING_FALLBACK)];
+        const { entry, offHidden } = reasoningPolicy(node);
+        const ids = ((entry && entry.efforts) || []).map((e) => e.id);
+        const visible = offHidden ? ids.filter((id) => id !== 'off') : ids;
+        const offered = visible.length ? visible : REASONING_FALLBACK;
+        // A default-model node offers "follow main chat"; an explicit model with a declared
+        // default effort offers that effort as its default (no separate "default" row).
+        if (!node.model || !(entry && entry.defaultEffort)) return ['', ...offered];
+        return offered;
       };
 
       const scopeToggle = (node) => {
@@ -7294,7 +7455,8 @@ window.__ModuleLoader__.load({
         let lastProvider = null;
         for (const m of models) {
           if (m.provider !== lastProvider) {
-            rows.push(h('div', { key: 'h-' + m.provider, style: S.menuHead }, m.providerName || m.provider));
+            rows.push(h('div', { key: 'h-' + m.provider, style: S.menuHead },
+              modelProviderName({ id: m.provider, name: m.providerName }, t)));
             lastProvider = m.provider;
           }
           const picked = shown ? (m.provider === shown.provider && m.model === shown.model) : (m.model === current);
@@ -7393,28 +7555,52 @@ window.__ModuleLoader__.load({
       const reasoningControl = (node) => {
         const key = 'r:' + node.id;
         const isOpen = openModelFor === key;
-        const entry = modelEntry(node);
+        const policy = reasoningPolicy(node);
+        const entry = policy.entry;
+        const isModelDefault = !node.model;
+        const defaultId = entry && entry.defaultEffort ? entry.defaultEffort : '';
+        // Empty storage means "follow main chat" for a default-model node, or the model's own
+        // declared default for an explicit model (DeepSeek: high). A model without a declared
+        // default shows DSH's literal "Default" provider-default label.
+        const currentId = node.reasoning || (isModelDefault ? '' : defaultId);
         const labelOf = (id) => {
-          if (!id) return t('defaultEffort');
+          if (!id) return isModelDefault ? t('defaultEffort') : t('providerDefault');
           const found = entry && entry.efforts ? entry.efforts.find((e) => e.id === id) : undefined;
           return (found && (found.name || found.id)) || id;
         };
-        const rows = reasoningOptions(node).map((id, i) => h('div', {
-          key: 'r' + i,
-          style: node.reasoning === id ? { ...S.menuRow, background: C.hover, color: C.accent } : S.menuRow,
-          onMouseEnter: (e) => { e.currentTarget.style.background = C.hover; },
-          onMouseLeave: (e) => { e.currentTarget.style.background = 'transparent'; },
-          onClick: () => { updateNode(node.id, { reasoning: id }); setOpenModelFor(null); },
-        }, labelOf(id)));
+        const rows = reasoningOptions(node).map((id, i) => {
+          const selected = currentId === id;
+          return h('div', {
+            key: 'r' + i,
+            style: selected ? { ...S.menuRow, background: C.hover, color: C.accent } : S.menuRow,
+            title: id === ''
+              ? (isModelDefault
+                ? t('tipReasoningDefaultInherit')
+                : (defaultId ? t('tipReasoningDefaultModel') : t('tipReasoningProviderDefault')))
+              : undefined,
+            onMouseEnter: (e) => { e.currentTarget.style.background = C.hover; },
+            onMouseLeave: (e) => { e.currentTarget.style.background = selected ? C.hover : 'transparent'; },
+            onClick: () => {
+              // Selecting the declared default keeps storage canonical (`''`).
+              const next = (!isModelDefault && defaultId && id === defaultId) ? '' : id;
+              updateNode(node.id, { reasoning: next });
+              setOpenModelFor(null);
+            },
+          }, labelOf(id));
+        });
       return h('div', { ref: isOpen ? dropdownRef : undefined, style: { position: 'relative', flex: '1 1 auto', minWidth: 0 } },
           h('button', {
             style: S.selectBtn,
             type: 'button',
-            title: t('tipModel'),
+            title: node.reasoning
+              ? (policy.offHidden && node.reasoning === 'off' ? t('tipReasoningOffHidden') : t('tipModel'))
+              : (isModelDefault
+                ? t('tipReasoningDefaultInherit')
+                : (defaultId ? t('tipReasoningDefaultModel') : t('tipReasoningProviderDefault'))),
             onMouseDown: (e) => e.stopPropagation(),
             onClick: () => setOpenModelFor(isOpen ? null : key),
           },
-            h('span', { style: S.selectText }, labelOf(node.reasoning)),
+            h('span', { style: S.selectText }, labelOf(currentId)),
             h('span', { style: S.caret }, '▾'),
           ),
           isOpen && h('div', { style: S.menu, onMouseDown: (e) => e.stopPropagation() }, rows),
@@ -7437,7 +7623,8 @@ window.__ModuleLoader__.load({
           return h('input', {
             style: S.input,
             value: node.model || '',
-            placeholder: 'model id',
+            placeholder: t('modelDefaultShort'),
+            title: node.model ? undefined : t('tipModelDefault'),
             onMouseDown: (e) => e.stopPropagation(),
             onChange: (e) => updateNode(node.id, { model: e.target.value }),
           });
@@ -7446,10 +7633,23 @@ window.__ModuleLoader__.load({
         const matched = modelEntry(node);
         const isOpen = openModelFor === node.id;
         const rows = [];
+        const isDefault = !node.model;
+        rows.push(h('div', {
+          key: 'default-model',
+          style: isDefault ? { ...S.menuRow, background: C.hover, color: C.accent } : S.menuRow,
+          title: t('tipModelDefault'),
+          onMouseEnter: (e) => { e.currentTarget.style.background = C.hover; },
+          onMouseLeave: (e) => { e.currentTarget.style.background = isDefault ? C.hover : 'transparent'; },
+          onClick: () => {
+            updateNode(node.id, { provider: '', model: '', reasoning: '' });
+            setOpenModelFor(null);
+          },
+        }, t('modelDefault')));
         let lastProvider = null;
         for (const m of models) {
           if (m.provider !== lastProvider) {
-            rows.push(h('div', { key: 'h-' + m.provider, style: S.menuHead }, m.providerName || m.provider));
+            rows.push(h('div', { key: 'h-' + m.provider, style: S.menuHead },
+              modelProviderName({ id: m.provider, name: m.providerName }, t)));
             lastProvider = m.provider;
           }
           const selectedRow = matched
@@ -7475,6 +7675,7 @@ window.__ModuleLoader__.load({
           h('button', {
             style: S.selectBtn,
             type: 'button',
+            title: node.model ? undefined : t('tipModelDefault'),
             onMouseDown: (e) => e.stopPropagation(),
             onClick: () => setOpenModelFor(isOpen ? null : node.id),
           },
@@ -7490,6 +7691,7 @@ window.__ModuleLoader__.load({
 
       const fxName = (level) => (level === 'minimal' ? t('fxMinimal') : (level === 'vivid' ? t('fxVivid') : t('fxStandard')));
       const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+      const selectedCommentSet = useMemo(() => new Set(selectedCommentIds), [selectedCommentIds]);
       // === SECTION: wc-derived-state — classification cache, lead/run status derivation, timing ===
       // Cache classification independently of geometry; other graph metadata still
       // refreshes on node edits while pan/zoom and status polls reuse both caches.
@@ -7529,7 +7731,7 @@ window.__ModuleLoader__.load({
 
       // Lead nodes are never spawned, so their status is derived via `deriveLeadStatuses`,
       // honoring authoritative backend `runState.status` (`halted` / `done` / `need-lead`).
-      const { leadReadyIds, leadDoneIds } = deriveLeadStatuses({
+      const { leadReadyIds, leadDoneIds, leadDeliveryStates } = deriveLeadStatuses({
         enabled,
         nodes,
         edges,
@@ -7573,6 +7775,36 @@ window.__ModuleLoader__.load({
         stopping,
         lang,
       });
+      // A terminal-Lead run is engine-done before the root conversation writes its answer.
+      // `delivery.pending` owns that window; a terminal run never offers a stop action.
+      const delivery = enabled && runState && runState.delivery && typeof runState.delivery === 'object'
+        ? runState.delivery
+        : null;
+      const deliveryPending = Boolean(delivery && delivery.state === 'pending');
+      const summaryById = (() => {
+        const map = {};
+        const rows = runState && runState.summary && Array.isArray(runState.summary.nodes)
+          ? runState.summary.nodes
+          : [];
+        for (const row of rows) if (row && row.id) map[row.id] = row;
+        return map;
+      })();
+      // A terminal `.run.json` can lag behind a freshly started run. A live node whose child
+      // differs from the summary row proves the file is stale, so terminal authority is off.
+      const summaryStale = Object.values(summaryById).some((row) => {
+        if (!row || !row.childId) return false;
+        const live = runsById[row.id];
+        return Boolean(live && live.childId && live.childId !== row.childId);
+      });
+      const runTerminal = Boolean(enabled && !runTriggering && !summaryStale && runState
+        && (runState.status === 'done' || runState.status === 'halted'));
+      const runActive = Boolean(enabled && (runTriggering || runningNodesCount > 0
+        || (runState && (runState.status === 'running' || runState.status === 'need-lead'))));
+      const stopSuppressed = deliveryPending || runTerminal;
+      const stopBtnView = stopSuppressed
+        ? { ...stopBtn, visible: false, active: false, disabled: true }
+        : stopBtn;
+      const stopNodesAllowed = runActive && !stopSuppressed;
       const blockedEdgeSet = new Set(enabled && runState && Array.isArray(runState.blockedEdges) ? runState.blockedEdges : []);
       const loopCountsMap = (enabled && runState && runState.loopCounts && typeof runState.loopCounts === 'object')
         ? runState.loopCounts
@@ -7956,9 +8188,13 @@ window.__ModuleLoader__.load({
         const right = Math.max(m.x1, m.x2);
         const top = Math.min(m.y1, m.y2);
         const bottom = Math.max(m.y1, m.y2);
-        return nodes
+        const nodeIds = nodes
           .filter((n) => n.x + NODE_W >= left && n.x <= right && n.y + nodeHeight(n) >= top && n.y <= bottom)
           .map((n) => n.id);
+        const commentIds = comments
+          .filter((c) => c.x + c.w >= left && c.x <= right && c.y + c.h >= top && c.y <= bottom)
+          .map((c) => c.id);
+        return { nodeIds, commentIds };
       };
 
       /** Compact "+ 参考" trigger docked cleanly in the top-right of every node header bar. */
@@ -8744,15 +8980,15 @@ window.__ModuleLoader__.load({
               }),
               h('span', null, (enabled ? t('enabled') : t('disabled')).replace(/^[●○]\s*/, '')),
             ),
-            stopBtn.visible && h('button', {
+            stopBtnView.visible && h('button', {
               type: 'button',
-              disabled: stopBtn.disabled,
-              style: stopBtn.active
+              disabled: stopBtnView.disabled,
+              style: stopBtnView.active
                 ? {
                     ...S.floatStop,
                     pointerEvents: 'auto',
-                    opacity: stopBtn.disabled ? 0.6 : 1,
-                    cursor: stopBtn.disabled ? 'not-allowed' : 'pointer',
+                    opacity: stopBtnView.disabled ? 0.6 : 1,
+                    cursor: stopBtnView.disabled ? 'not-allowed' : 'pointer',
                   }
                 : {
                     ...S.floatStop,
@@ -8762,11 +8998,11 @@ window.__ModuleLoader__.load({
                     opacity: 0.55,
                     cursor: 'not-allowed',
                   },
-              title: stopBtn.title,
-              onMouseEnter: (e) => { if (stopBtn.active && !stopBtn.disabled) e.currentTarget.style.background = 'rgba(229,83,75,0.18)'; },
+              title: stopBtnView.title,
+              onMouseEnter: (e) => { if (stopBtnView.active && !stopBtnView.disabled) e.currentTarget.style.background = 'rgba(229,83,75,0.18)'; },
               onMouseLeave: (e) => { e.currentTarget.style.background = C.elevated; },
-              onClick: () => { if (stopBtn.active && !stopBtn.disabled) stopWorkflow(); },
-            }, stopBtn.label),
+              onClick: () => { if (stopBtnView.active && !stopBtnView.disabled) stopWorkflow(); },
+            }, stopBtnView.label),
             status && h('span', {
               style: S.status,
               title: status,
@@ -9037,6 +9273,7 @@ window.__ModuleLoader__.load({
               const isPopOpen = commentEditFor === cm.id;
               const isEditingTitle = commentTitleEditId === cm.id;
               const isEditingBody = !isGroup && commentBodyEditId === cm.id;
+              const isCommentSelected = selectedCommentSet.has(cm.id);
               const titlePx = COMMENT_FONT_SIZES[cm.fontSize] || COMMENT_FONT_SIZES.md;
               const headScale = commentHeaderScale(view.k, cm.zoomScale);
               const headBw = (1.5 / headScale).toFixed(2) + 'px';
@@ -9059,11 +9296,12 @@ window.__ModuleLoader__.load({
                 'data-comment-mode': isGroup ? 'group' : 'note',
                 style: {
                   ...S.commentBox,
+                  ...(isCommentSelected ? S.commentSel : null),
                   left: (cm.x + WORLD_PAD) + 'px',
                   top: (cm.y + WORLD_PAD) + 'px',
                   width: cm.w + 'px',
                   height: cm.h + 'px',
-                  zIndex: isPopOpen ? 68 : 0,
+                  zIndex: isPopOpen ? 68 : (isCommentSelected ? 1 : 0),
                   pointerEvents: 'none',
                 },
               },
@@ -9508,20 +9746,32 @@ window.__ModuleLoader__.load({
               const hasNoOutgoing = noOutgoingIds.has(node.id);
               const isInactive = isOrphan || isSoloLead || isDeadEnd;
               const isSelected = selectedSet.has(node.id);
-              const nodeStatus = enabled
+              const rawNodeStatus = enabled
                 ? (stoppedByUserIds.has(node.id) ? 'stopped' : statusById[node.id])
                 : undefined;
+              // A terminal run is authoritative: a node the client still remembers as
+              // `running` settles to its published summary status instead of showing a
+              // stop button on a finished run.
+              const summaryRow = summaryById[node.id];
+              const liveRunRow = runsById[node.id];
+              const summaryConflicts = Boolean(summaryRow && summaryRow.childId
+                && liveRunRow && liveRunRow.childId && summaryRow.childId !== liveRunRow.childId);
+              const nodeStatus = (runTerminal && !runTriggering && rawNodeStatus === 'running' && !summaryConflicts)
+                ? (summaryRow && summaryRow.status === 'done' ? 'done'
+                  : summaryRow && summaryRow.status === 'failed' ? 'failed' : 'stopped')
+                : rawNodeStatus;
               const isLeadReady = leadReadyIds.has(node.id);
               const isLeadDone = leadDoneIds.has(node.id);
+              const leadDelivery = isLeadKind && leadDeliveryStates ? leadDeliveryStates.get(node.id) : null;
               const isRunning = !isLeadKind && nodeStatus === 'running';
               const isDone = (!isLeadKind && nodeStatus === 'done') || isLeadDone;
               const isFailed = !isLeadKind && nodeStatus === 'failed';
-              const isPulsing = (isRunning || isLeadReady) && fxLevel !== 'minimal';
+              const isPulsing = (isRunning || isLeadReady || leadDelivery === 'delivering') && fxLevel !== 'minimal';
               const nodeClass = 'dsh-wc-node'
                 + (isPulsing ? (fxLevel === 'vivid' ? ' dsh-wc-running-vivid' : ' dsh-wc-running-std') : '');
               const stateStyle = isSelected
                 ? S.nodeSel
-                : isRunning || isLeadReady
+                : isRunning || isLeadReady || leadDelivery === 'delivering'
                   ? { border: '1px solid #2f81f7', boxShadow: '0 0 0 1px rgba(47,129,247,0.45), 0 2px 8px rgba(0,0,0,0.22)' }
                   : isFailed
                     ? { border: '1px solid rgba(229,83,75,0.85)', boxShadow: '0 0 0 1px rgba(229,83,75,0.45), 0 0 12px rgba(229,83,75,0.18)' }
@@ -9530,7 +9780,7 @@ window.__ModuleLoader__.load({
                       : isDeadEnd || hasNoOutgoing
                         ? { border: '1px solid rgba(210,153,34,0.55)' }
                         : null;
-              const topBarBg = (isRunning || isLeadReady) && fxLevel === 'vivid'
+              const topBarBg = (isRunning || isLeadReady || leadDelivery === 'delivering') && fxLevel === 'vivid'
                 ? (isLeadKind
                   ? 'linear-gradient(90deg, #2f81f7 0%, #79c0ff 50%, #2f81f7 100%)'
                   : (isCondKind
@@ -9614,6 +9864,7 @@ window.__ModuleLoader__.load({
                         sessionRunning,
                         waitingLead: activeWaitingLead,
                         triggering: runTriggering,
+                        deliveryPending,
                         lang,
                       });
                       const isReady = btn.state === 'ready';
@@ -9663,9 +9914,9 @@ window.__ModuleLoader__.load({
                           }),
                           btn.label,
                         ),
-                        stopBtn.active && h('button', {
+                        stopBtnView.active && h('button', {
                           type: 'button',
-                          disabled: stopBtn.disabled,
+                          disabled: stopBtnView.disabled,
                           style: {
                             ...S.statusBtn,
                             position: 'static',
@@ -9673,15 +9924,15 @@ window.__ModuleLoader__.load({
                             color: '#e5534b',
                             background: 'rgba(229,83,75,0.14)',
                             borderColor: 'rgba(229,83,75,0.65)',
-                            opacity: stopBtn.disabled ? 0.6 : 1,
-                            cursor: stopBtn.disabled ? 'not-allowed' : 'pointer',
+                            opacity: stopBtnView.disabled ? 0.6 : 1,
+                            cursor: stopBtnView.disabled ? 'not-allowed' : 'pointer',
                             fontWeight: 600,
                           },
-                          title: stopBtn.title,
-                          onMouseEnter: (e) => { if (!stopBtn.disabled) e.currentTarget.style.background = 'rgba(229,83,75,0.24)'; },
+                          title: stopBtnView.title,
+                          onMouseEnter: (e) => { if (!stopBtnView.disabled) e.currentTarget.style.background = 'rgba(229,83,75,0.24)'; },
                           onMouseLeave: (e) => { e.currentTarget.style.background = 'rgba(229,83,75,0.14)'; },
-                          onClick: (e) => { e.stopPropagation(); if (!stopBtn.disabled) stopWorkflow(); },
-                        }, stopBtn.disabled ? '…' : '⏹'),
+                          onClick: (e) => { e.stopPropagation(); if (!stopBtnView.disabled) stopWorkflow(); },
+                        }, stopBtnView.disabled ? '…' : '⏹'),
                       );
                     })()
                   : isDeadEnd || hasNoOutgoing
@@ -9743,7 +9994,7 @@ window.__ModuleLoader__.load({
                           title: warnTitle,
                           onMouseDown: (e) => e.stopPropagation(),
                         }, '⚠ ', h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, label), latestRun ? ' ↗' : null),
-                        h('button', {
+                        stopNodesAllowed && h('button', {
                           type: 'button',
                           'data-stop-node': node.id,
                           disabled: isNodeStopping,
@@ -9765,40 +10016,62 @@ window.__ModuleLoader__.load({
                     })()
                   : (() => {
                       const latestRun = !isLeadKind ? runsById[node.id] : null;
-                      const statusColor = isLeadReady ? '#2f81f7'
-                        : isLeadDone ? '#3fb950'
-                          : isLeadKind ? C.dim
-                            : nodeStatus === 'running' ? '#2f81f7'
-                              : nodeStatus === 'failed' ? '#e5534b'
-                                : nodeStatus === 'done' ? '#3fb950' : C.dim;
-                      const statusTint = isLeadReady || nodeStatus === 'running'
+                      const statusColor = leadDelivery === 'delivering' ? '#2f81f7'
+                        : leadDelivery === 'aborted' || leadDelivery === 'unknown' ? '#d29922'
+                          : leadDelivery === 'failed' || leadDelivery === 'empty' ? '#e5534b'
+                            : isLeadReady ? '#2f81f7'
+                              : isLeadDone ? '#3fb950'
+                                : isLeadKind ? C.dim
+                                  : nodeStatus === 'running' ? '#2f81f7'
+                                    : nodeStatus === 'failed' ? '#e5534b'
+                                      : nodeStatus === 'done' ? '#3fb950' : C.dim;
+                      const statusTint = leadDelivery === 'delivering'
                         ? 'rgba(47,129,247,0.14)'
-                        : nodeStatus === 'stopped'
-                          ? 'rgba(140,140,140,0.14)'
-                          : nodeStatus === 'failed'
+                        : leadDelivery === 'aborted' || leadDelivery === 'unknown'
+                          ? 'rgba(210,153,34,0.14)'
+                          : leadDelivery === 'failed' || leadDelivery === 'empty'
                             ? 'rgba(229,83,75,0.14)'
-                            : isDone
-                              ? 'rgba(63,185,80,0.14)'
-                              : 'transparent';
+                            : isLeadReady || nodeStatus === 'running'
+                              ? 'rgba(47,129,247,0.14)'
+                              : nodeStatus === 'stopped'
+                                ? 'rgba(140,140,140,0.14)'
+                                : nodeStatus === 'failed'
+                                  ? 'rgba(229,83,75,0.14)'
+                                  : isDone
+                                    ? 'rgba(63,185,80,0.14)'
+                                    : 'transparent';
                       const statusLabel = isPruned ? t('stPruned')
                         : isOrphan ? t('stOrphan')
                           : isSoloLead ? t('stSoloLead')
-                            : isLeadReady ? t('stLeadReady')
-                              : isLeadDone ? t('stDone')
-                                : isLeadKind ? t('stLead')
-                                  : nodeStatus === 'running' ? t('stRunning')
-                                    : nodeStatus === 'stopped' ? t('stStopped')
-                                      : nodeStatus === 'failed' ? t('stFailed')
-                                        : nodeStatus === 'done' ? t('stDone') : t('stPending');
+                            : leadDelivery === 'delivering' ? t('stDelivering')
+                              : leadDelivery === 'aborted' ? t('stDeliveryAborted')
+                                : leadDelivery === 'failed' ? t('stDeliveryFailed')
+                                  : leadDelivery === 'empty' ? t('stDeliveryEmpty')
+                                    : leadDelivery === 'unknown' ? t('stDeliveryUnknown')
+                                      : isLeadReady ? t('stLeadReady')
+                                        : isLeadDone ? t('stDone')
+                                          : isLeadKind ? t('stLead')
+                                            : nodeStatus === 'running' ? t('stRunning')
+                                              : nodeStatus === 'stopped' ? t('stStopped')
+                                                : nodeStatus === 'failed' ? t('stFailed')
+                                                  : nodeStatus === 'done' ? t('stDone') : t('stPending');
                       const glyph = nodeStatus === 'running'
                         ? h('span', {
                             className: fxLevel !== 'minimal' ? 'dsh-wc-dot-live' : undefined,
                             style: { width: '6px', height: '6px', borderRadius: '50%', background: statusColor, flex: '0 0 auto' },
                           })
-                        : isLeadReady ? h('span', { className: fxLevel !== 'minimal' ? 'dsh-wc-dot-live' : undefined }, '⏸')
-                          : isDone ? '✓'
-                            : nodeStatus === 'stopped' ? '⏹'
-                              : nodeStatus === 'failed' ? '✕' : null;
+                        : leadDelivery === 'delivering'
+                          ? h('span', {
+                              className: fxLevel !== 'minimal' ? 'dsh-wc-dot-live' : undefined,
+                              style: { width: '6px', height: '6px', borderRadius: '50%', background: statusColor, flex: '0 0 auto' },
+                            })
+                          : leadDelivery === 'aborted' ? '⏹'
+                            : leadDelivery === 'failed' || leadDelivery === 'empty' ? '✕'
+                              : leadDelivery === 'unknown' ? '?'
+                                : isLeadReady ? h('span', { className: fxLevel !== 'minimal' ? 'dsh-wc-dot-live' : undefined }, '⏸')
+                                  : isDone ? '✓'
+                                    : nodeStatus === 'stopped' ? '⏹'
+                                      : nodeStatus === 'failed' ? '✕' : null;
                       const isNodeStopping = Boolean(stoppingNodeIds[node.id]);
                       const renderNodeStopBtn = () => h('button', {
                         type: 'button',
@@ -9833,7 +10106,7 @@ window.__ModuleLoader__.load({
                           onMouseLeave: (e) => { e.currentTarget.style.background = bg; },
                           onClick: (e) => { e.stopPropagation(); openNodeSession(node); },
                         }, enabled ? glyph : null, label, ' ↗');
-                        if (!isRunning) return btnEl;
+                        if (!isRunning || !stopNodesAllowed) return btnEl;
                         return h('div', { style: { ...S.statusRow, bottom: rowBottom } }, btnEl, renderNodeStopBtn());
                       }
                       if (!enabled) return null;
@@ -9846,9 +10119,9 @@ window.__ModuleLoader__.load({
                           background: statusTint,
                           border: statusTint !== 'transparent' ? ('1px solid ' + statusColor) : 'none',
                         },
-                        title: isLeadReady ? t('tipLeadReady') : (isLeadKind ? t('tipLead') : (isOrphan ? t('tipOrphan') : t('tipStatus'))),
+                        title: leadDelivery ? statusLabel : (isLeadReady ? t('tipLeadReady') : (isLeadKind ? t('tipLead') : (isOrphan ? t('tipOrphan') : t('tipStatus')))),
                       }, glyph, statusLabel);
-                      if (!isRunning) return chipEl;
+                      if (!isRunning || !stopNodesAllowed) return chipEl;
                       return h('div', { style: { ...S.statusRow, bottom: chipBottom } }, chipEl, renderNodeStopBtn());
                     })(),
                 isEntry
@@ -10131,7 +10404,6 @@ window.__ModuleLoader__.load({
         ),
       );
     }
-
 // ---- src/client/99-tail.js ----
     // === SECTION: module-tail — inject/apply registration and __test exports ===
     return {
@@ -10165,7 +10437,7 @@ window.__ModuleLoader__.load({
           try { console.error('[workflow-canvas] apply failed', error); } catch (_e) { /* ignore */ }
         }
       },
-      __test: { I18N, S, canvasActivityKey, WorkflowCanvas, loadLang, mapLocaleToCanvasLang, filterPresetEntries, isDockElementHidden, sanitizeSessionFileBaseUI, extractCanvasJsonFromText, findNearestInputSnap, topoOrder, wouldCycle, classifyCanvasNodes, nodeActivityStyle, soloLeadNodeIds, layoutGraph, builtinTemplates, deadEndNodeIds, nextEffectLevel, nextMaxParallel, dropdownAlign, zoomAroundPoint, scrubZoom, applyPanStep, normalizeDirection, loadDefaultDirection, saveDefaultDirection, loadPresets, savePresets, buildPlan, loadDoc, saveDoc, pruneSessionStorage, storageKey, socketCenterY, nodeHeight, conditionBranchesForUI, distanceToEdge, edgeCurve, compatibleTargetsForWire, conditionVerdictSummary, entryRunButtonState, stopButtonState, deriveLeadStatuses, loopProgressDisplay, formatDurationMs, buildRunSummaryView, formatRunSummaryMarkdown, outputSocketX, inputSocketPos, outputSocketPos, normalizeRefsUI, edgeKeyUI, COMMENT_COLORS, COMMENT_FONT_SIZES, normalizeCommentsUI, nodesInsideComment, boundsForNodes, refitCommentsAfterLayout, commentHeaderScale, resizeCommentBox, mergeCommentsForDoc, clampMenuPos, cloneSelection, nextSelectionOnNodeClick, DEFAULT_SHORTCUTS, normalizeShortcut, formatShortcutFromEvent, matchesShortcut, applyShortcutBinding, normalizeMaxIterationsUI, loopMemberIdsUI, loopGroupsForUI, pruneInvalidLoopEdges, canLinkAsLoop, analyzeLoopSelection, loopEdgeArc },
+      __test: { I18N, S, canvasActivityKey, WorkflowCanvas, loadLang, mapLocaleToCanvasLang, filterPresetEntries, isDockElementHidden, sanitizeSessionFileBaseUI, extractCanvasJsonFromText, findNearestInputSnap, topoOrder, wouldCycle, classifyCanvasNodes, nodeActivityStyle, soloLeadNodeIds, layoutGraph, builtinTemplates, deadEndNodeIds, nextEffectLevel, nextMaxParallel, dropdownAlign, zoomAroundPoint, scrubZoom, applyPanStep, normalizeDirection, loadDefaultDirection, saveDefaultDirection, loadPresets, savePresets, buildPlan, loadDoc, saveDoc, pruneSessionStorage, storageKey, socketCenterY, nodeHeight, conditionBranchesForUI, distanceToEdge, edgeCurve, compatibleTargetsForWire, conditionVerdictSummary, entryRunButtonState, stopButtonState, deriveLeadStatuses, loopProgressDisplay, formatDurationMs, buildRunSummaryView, formatRunSummaryMarkdown, outputSocketX, inputSocketPos, outputSocketPos, normalizeRefsUI, edgeKeyUI, COMMENT_COLORS, COMMENT_FONT_SIZES, normalizeCommentsUI, nodesInsideComment, boundsForNodes, refitCommentsAfterLayout, commentHeaderScale, resizeCommentBox, mergeCommentsForDoc, clampMenuPos, cloneSelection, nextSelectionOnNodeClick, DEFAULT_SHORTCUTS, normalizeShortcut, formatShortcutFromEvent, matchesShortcut, applyShortcutBinding, normalizeMaxIterationsUI, loopMemberIdsUI, loopGroupsForUI, pruneInvalidLoopEdges, canLinkAsLoop, analyzeLoopSelection, loopEdgeArc, orderModelGroups, modelProviderName },
     };
   },
 });

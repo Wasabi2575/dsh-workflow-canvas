@@ -463,7 +463,7 @@
         padding: '3px 7px', borderRadius: '4px', fontSize: '10px', cursor: 'pointer',
         color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       },
-      menuHead: { padding: '6px 8px 2px', fontSize: '10px', color: C.dim, textTransform: 'uppercase', letterSpacing: '0.04em' },
+      menuHead: { padding: '6px 8px 2px', fontSize: '10px', color: C.dim, letterSpacing: '0.04em' },
 
       band: { position: 'absolute', left: 0, right: 0, top: SOCKET_BAND_TOP + 'px' },
       row: { position: 'relative', height: ROW_H + 'px', display: 'flex', alignItems: 'center', justifyContent: 'center' },
@@ -512,6 +512,10 @@
         position: 'absolute',
         boxSizing: 'border-box',
         userSelect: 'none',
+      },
+      commentSel: {
+        boxShadow: '0 0 0 2px ' + C.accent + ', 0 4px 18px rgba(47,129,247,0.18)',
+        borderRadius: '10px',
       },
       commentBody: {
         position: 'absolute',
@@ -665,4 +669,3 @@
         userSelect: 'text',
       },
     };
-

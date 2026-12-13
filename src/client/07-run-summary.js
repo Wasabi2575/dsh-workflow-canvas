@@ -28,7 +28,11 @@
       const sum = runState.summary && typeof runState.summary === 'object' ? runState.summary : null;
       const status = runState.status || (sum && sum.status) || 'running';
       const waitingLead = runState.waitingLead || null;
-      const isLive = status === 'running' || status === 'need-lead';
+      const delivery = runState.delivery && typeof runState.delivery === 'object' ? runState.delivery : null;
+      // Engine-done terminal Lead: the root conversation may still be writing its answer.
+      const deliveryPending = Boolean(delivery && delivery.state === 'pending'
+        && typeof delivery.startedAt === 'number' && status === 'done');
+      const isLive = status === 'running' || status === 'need-lead' || deliveryPending;
 
       let rows = [];
       let minNodeStart = null;
@@ -124,11 +128,16 @@
       const startedAt = (sum && typeof sum.startedAt === 'number')
         ? sum.startedAt
         : (minNodeStart !== null ? minNodeStart : (fb && typeof fb.startedAt === 'number' ? fb.startedAt : null));
-      const endedAt = (sum && typeof sum.endedAt === 'number')
+      let endedAt = (sum && typeof sum.endedAt === 'number')
         ? sum.endedAt
         : (!isLive && maxNodeEnd !== null
           ? maxNodeEnd
           : (!isLive && fb && typeof fb.endedAt === 'number' ? fb.endedAt : null));
+      if (deliveryPending) {
+        endedAt = null;
+      } else if (delivery && delivery.state !== 'unknown' && typeof delivery.endedAt === 'number') {
+        endedAt = endedAt !== null ? Math.max(endedAt, delivery.endedAt) : delivery.endedAt;
+      }
       const elapsedMs = startedAt !== null
         ? Math.max(0, (endedAt !== null ? endedAt : (isLive ? clock : (runState.at || clock))) - startedAt)
         : (maxNodeMs > 0 ? maxNodeMs : null);
@@ -254,4 +263,3 @@
       }
       return lines.join('\n');
     }
-

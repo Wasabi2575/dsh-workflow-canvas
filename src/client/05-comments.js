@@ -43,7 +43,7 @@
         const h = typeof c.h === 'number' && Number.isFinite(c.h)
           ? Math.max(COMMENT_MIN_H, Math.min(4000, Math.round(c.h)))
           : COMMENT_DEFAULT_H;
-        const color = COMMENT_COLORS.some((p) => p.id === c.color) ? c.color : 'gray';
+        const color = COMMENT_COLORS.some((p) => p.id === c.color) ? c.color : 'blue';
         const fontSize = Object.prototype.hasOwnProperty.call(COMMENT_FONT_SIZES, c.fontSize) ? c.fontSize : 'md';
         out.push({
           id,
@@ -221,7 +221,7 @@
           h = COMMENT_DEFAULT_H;
           noteIdx += 1;
         }
-        const defaultColor = matched.length ? 'blue' : 'amber';
+        const defaultColor = 'blue';
         const color = COMMENT_COLORS.some((p) => p.id === raw.color)
           ? raw.color
           : ((prev && prev.color) || defaultColor);
@@ -341,4 +341,3 @@
       }
       return { next: cur.includes(id) ? cur : [id], toggledOff: false };
     }
-

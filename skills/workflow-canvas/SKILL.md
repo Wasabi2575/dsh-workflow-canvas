@@ -50,7 +50,7 @@ Visual DAG of DSH subagents, condition judges, and main-chat Lead gates.
 5. **Errors & verification iron rule**:
    - Real provider/model errors are read from child session logs; `UNSUPPORTED_REASONING_EFFORT` auto-retries once with default effort, and `fallbackModel` retries once on failure.
    - Unrecovered failures appear in `failed`; empty responses appear in `emptyOutputs`. **Never claim success while `failed`, `emptyOutputs`, or `【未完全交付】` is present** — inspect files or follow up first.
-6. **Memory & telemetry**: `keepSession: true` persists `nodeId → childId` for cold resume across restarts (stale IDs fall back to fresh sessions). `.run.json` telemetry powers the zero-token **Run Summary** (`📊`) and is never injected into prompts. Only assign visual/image inspection roles to vision-capable models.
+6. **Memory & telemetry**: `keepSession: true` persists `nodeId → childId` for cold resume across restarts (stale IDs fall back to fresh sessions). `.run.json` telemetry powers the zero-token **Run Summary** (`📊`), including the terminal-Lead delivery wait, and is never injected into prompts. Only assign visual/image inspection roles to vision-capable models.
 
 ## Design checklist
 

@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync, utimesSync, exis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, orderNodes, upstreamOf, downstreamLabels, parsePayload, clipUpstreamOutput, briefFor, normalizeMaxIterations, extractJsonObjects, parseStrictJsonObject, parseStrictConditionJson, parseConditionDecision, clipSafeSlice, withoutEntry, analyzeCanvasWarnings, normalizeCanvas, applyPatch, inspectPlan, syncPresetsCatalog, handleCanvasPreset, sessionIdFromContext, buildActiveCanvasContext, isPermissionFailure, isTransientFailure, safeSessionFileBase, writeFileAtomic, pruneMapLRU, touchMapLRU, cleanupStaleCanvasFiles, buildRunSummarySnapshot, abortSessionRun, abortSessionNode, loopMemberIds, validateLoopEdges, executePlan } from '../index.js';
+import { deliveryBySession } from '../lib/state.js';
 
 test('withoutEntry strips the entry Lead', () => {
   const nodes = [
@@ -1462,6 +1463,56 @@ test('executePlan publishes live run-state telemetry (.run.json) with condition 
   }
 });
 
+test('terminal Lead publishes a pending delivery pinned to the root turn', async () => {
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-wc-delivery-pending-'));
+  try {
+    const sid = 's-delivery-pending';
+    const live = {
+      header: { cwd: dir },
+      seq: 1,
+      eventAt(seq) {
+        return seq === 0 ? { type: 'turn/start', data: { turn: 7 } } : undefined;
+      },
+    };
+    const scope = {
+      sessions: {
+        get(id) { return id === sid ? live : null; },
+      },
+      subagents: {
+        startActivation() {
+          return Promise.resolve({
+            childId: 'kid-a1',
+            result: Promise.resolve({ output: [{ type: 'text', text: 'ok' }], stopReason: 'completed' }),
+          });
+        },
+      },
+    };
+    const plan = {
+      task: 'delivery pending',
+      nodes: [
+        { id: 'a1', kind: 'agent', label: '分析', role: '分析' },
+        { id: 'lead2', kind: 'lead', label: '终审', role: '终审' },
+      ],
+      edges: [
+        { from: 'lead', to: 'a1', type: 'prompt' },
+        { from: 'a1', to: 'lead2', type: 'prompt' },
+      ],
+    };
+    const res = await executePlan(scope, plan, {}, { agent: { id: sid }, signal: new AbortController().signal });
+    assert.equal(res.status, 'done');
+    const runFile = JSON.parse(readFileSync(join(dir, '.dsh', 'canvas', sid + '.run.json'), 'utf8'));
+    assert.equal(runFile.status, 'done');
+    assert.equal(runFile.delivery.state, 'pending');
+    assert.equal(runFile.delivery.leadId, 'lead2');
+    assert.equal(runFile.delivery.turn, 7);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('briefFor, normalizeCanvas, and applyPatch inject and preserve global and per-node refs', () => {
   const gen = normalizeCanvas({
     task: '代码审查',
@@ -1815,6 +1866,27 @@ test('executePlan rejects concurrent re-entrant runs on the same session and saf
   const res2 = await executePlan(scope, plan, { reset: true }, { agent: { id: sid }, signal: new AbortController().signal });
   assert.equal(res2.status, 'done');
   assert.equal(res2.results.a, 'second-done');
+});
+
+test('a rejected canvas_workflow call preserves a pending terminal-Lead delivery marker', async () => {
+  const sid = 's-reject-pending-' + Date.now();
+  const plan = {
+    task: '待交付',
+    nodes: [{ id: 'a', kind: 'agent', label: 'A', role: 'r1' }],
+    edges: [{ from: 'lead', to: 'a', type: 'prompt' }],
+  };
+  try {
+    deliveryBySession.set(sid, { state: 'pending', leadId: 'lead2', startedAt: 1 });
+    const invalidPlan = await executePlan({}, null, {}, { agent: { id: sid } });
+    assert.ok(invalidPlan.error);
+    assert.equal(deliveryBySession.get(sid)?.state, 'pending', 'invalid plan must not erase the marker');
+
+    const invalidResume = await executePlan({}, plan, { leadResult: 'no paused lead' }, { agent: { id: sid } });
+    assert.ok(invalidResume.error);
+    assert.equal(deliveryBySession.get(sid)?.state, 'pending', 'rejected resume must not erase the marker');
+  } finally {
+    deliveryBySession.delete(sid);
+  }
 });
 
 test('DSH 0.2.2 SubagentResult: extracts diagnostic field and rescues strict JSON when activation rewrites completed -> error', async () => {

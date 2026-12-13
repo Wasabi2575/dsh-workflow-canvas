@@ -61,11 +61,14 @@ import {
 import {
   activeRunBySession,
   canvasBySession,
+  deliveryBySession,
   runBySession,
 } from './lib/state.js';
 import {
+  bindProfileContext,
   emitRunStateFor,
   loadStore,
+  readRunStatePayload,
   publishRunState,
   saveStore,
 } from './lib/store.js';
@@ -88,6 +91,11 @@ import {
 import {
   registerCanvasTools,
 } from './lib/tools.js';
+import {
+  recoverPendingDeliveryForSession,
+  finalizeDelivery,
+  recoverDeliveries,
+} from './lib/delivery.js';
 
 /** Agent-facing guide, shipped as a skill so any agent can load it on demand. */
 const SKILL_NAME = 'workflow-canvas';
@@ -119,7 +127,44 @@ function fallbackGuide() {
 }
 
 export function apply(ctx) {
-  loadStore();
+  bindProfileContext(ctx);
+  const storeLoaded = loadStore();
+  // Terminal-Lead delivery: the workflow is engine-done at hand-off, but its answer is written
+  // by the root conversation afterwards. Reconcile the real `turn/end` outcome when that root
+  // Agent goes idle, and recover markers persisted before a Host restart.
+  ctx.inject(['sessions'], (scope) => {
+    try {
+      // The profile context can become resolvable only after services mount; retry once.
+      if (!storeLoaded) loadStore();
+      if (typeof scope.on === 'function') {
+        scope.effect(() => scope.on('agent/status', (payload) => {
+          try {
+            if (!payload || payload.status !== 'idle') return;
+            const sid = payload.agent && payload.agent.id !== undefined ? String(payload.agent.id) : '';
+            if (!sid) return;
+            if (deliveryBySession.has(sid)) {
+              Promise.resolve(finalizeDelivery(scope, sid, { fromIdle: true })).catch(() => {});
+              return;
+            }
+            // HMR/restart can drop the in-memory marker while `.run.json` still says pending.
+            Promise.resolve(recoverPendingDeliveryForSession(scope, sid)).catch(() => {});
+          } catch (_e) { /* best-effort delivery reconciliation */ }
+        }), 'workflow-canvas: delivery finalizer');
+      }
+      const attemptRecovery = (attempt) => {
+        Promise.resolve(recoverDeliveries(scope, { force: attempt >= 4 }))
+          .catch(() => {})
+          .finally(() => {
+            if (deliveryBySession.size && attempt < 4 && typeof setTimeout === 'function') {
+              setTimeout(() => attemptRecovery(attempt + 1), 1000);
+            }
+          });
+      };
+      attemptRecovery(0);
+    } catch (_e) {
+      /* delivery reconciliation unavailable */
+    }
+  });
   ctx.inject(['systemPrompt'], (promptCtx) => {
     try {
       if (promptCtx.systemPrompt && typeof promptCtx.systemPrompt.context === 'function') {
@@ -177,6 +222,19 @@ export function apply(ctx) {
               const id = agent && agent.id !== undefined ? String(agent.id) : '';
               if (!id) return { kind: 'error', text: 'no session' };
               const prev = canvasBySession.get(id);
+              // A restart loses the in-memory delivery marker; the published `.run.json` still
+              // carries it, so preserve and reconcile it instead of overwriting it with idle.
+              let pendingDelivery = deliveryBySession.get(id) || null;
+              if (!pendingDelivery) {
+                try {
+                  const snapshot = readRunStatePayload(cmdServices, id);
+                  if (snapshot && snapshot.delivery && snapshot.delivery.state === 'pending') {
+                    pendingDelivery = snapshot.delivery;
+                  }
+                } catch (_e) {
+                  pendingDelivery = null;
+                }
+              }
               const next = parsePayload(rawInput);
               if (next && next.presets && typeof next.presets === 'object' && !Array.isArray(next.presets)) {
                 syncPresetsCatalog(next.presets);
@@ -217,11 +275,16 @@ export function apply(ctx) {
                   }
                 }
               }
-              if (!activeRunBySession.has(id) && !pausedPreserved) {
+              if (!activeRunBySession.has(id) && !pausedPreserved && !pendingDelivery) {
                 runBySession.delete(id);
                 publishRunState(cmdServices, id, { status: 'idle', decisions: {}, pruned: [], blockedEdges: [], waitingLead: null });
               }
               saveStore();
+              if (pendingDelivery) {
+                Promise.resolve()
+                  .then(() => recoverPendingDeliveryForSession(cmdServices, id))
+                  .catch(() => {});
+              }
               return { kind: 'success', text: pausedPreserved ? 'canvas synced (paused lead preserved)' : 'canvas synced' };
             } catch (error) {
               return { kind: 'error', text: String((error && error.message) || error) };

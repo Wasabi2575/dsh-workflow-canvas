@@ -9,7 +9,7 @@
 ## 1. 整体架构：Client 与 Host 的双向通道
 
 插件由两部分组成：
-- **客户端（`client.js`）**：挂载在 DSH 右侧边栏的 `Workflow` 标签页（`keepMounted: true` 且按 `sessionId` 设 `key` 隔离，收起侧边栏时保留画布状态），负责图形编辑、跨会话实时预设同步、通过可选 `modelDirectories` 服务与 DSH 设置页模型目录实时同步（旧版宿主自动回退 `modelCatalog()`）、全局布局偏好、`rAF` 流畅渲染、可见性自适应轮询与实时状态渲染。
+- **客户端（`client.js`）**：挂载在 DSH 右侧边栏的 `Workflow` 标签页（`keepMounted: true` 且按 `sessionId` 设 `key` 隔离，收起侧边栏时保留画布状态），负责图形编辑、跨会话实时预设同步、通过可选 `modelDirectories` 服务与 DSH 设置页模型目录实时同步（回退 `remote.models.catalog()`）、全局布局偏好、`rAF` 流畅渲染、可见性自适应轮询与实时状态渲染。
 - **Host 侧（`index.js` + `lib/*.js`：`graph` / `presets` / `telemetry` / `state` / `store` / `spawn` / `executor` / `context` / `tools`）**：注册技能 `workflow-canvas`、精简会话级强上下文注入 `systemPrompt.context`、两条命令（`/canvas-sync` 与 `/canvas-stop`），以及 5 个工具（`canvas_inspect`、`canvas_preset`、`canvas_generate`、`canvas_patch`、`canvas_workflow`），负责真实调度子代理、上游超长输出头尾智能裁剪、只读节点瞬态错误自动退避重试、统一中止、LRU 内存/磁盘清理与原子持久化。
 
 ```mermaid
@@ -109,7 +109,7 @@ sequenceDiagram
 - **Host 重启后的冷恢复**：重启后 `liveChild` 为空，执行器会用落盘的 `childByNode` 尝试冷恢复；如果 Host 拒绝激活（`activation-failed`），插件会自动清除过期记录并无缝改开新会话，不会卡死工作流。
 
 ### 失败恢复、真实错误提取、瞬态重试与熔断隔离
-- 执行器严格对齐 DSH 0.2.2 `SubagentResult` 与可选 `sessionQuery` 契约：
+- 执行器严格对齐 DSH 0.3.0 `SubagentResult` 与可选 `sessionQuery` 契约：
   1. **真实错误提取与 `UNSUPPORTED_REASONING_EFFORT` 自动重试**：鉴于宿主 `spawn` 本地捕获路径不填充 `diagnostic`，当子代理返回 `stopReason: "error"` 且缺少 `diagnostic` 时，插件通过可选 `scope.get('sessionQuery')`（`listEvents` + `readEvent` / `readSession`，按 `inheritedEventCount` 排除继承事件）回读子会话持久化日志中 `turn/end.data.reason.error` 的真实错误码与消息；若命中 `UNSUPPORTED_REASONING_EFFORT`，自动剥离 `reasoningEffort` 回退到模型默认档位原地重试一次（同时客户端切换模型也会自动清理不兼容的 `reasoning` 档位）；
   2. **首轮严格 JSON 救援**：当条件或 `structured` 节点已输出严格合法的 JSON 文本但未调用 `structured_output` 工具、被宿主改写为 `error`（无 `diagnostic`）时，直接从输出中救援合法 JSON，零额外重试成本；
   3. **只读瞬态重试与无 Schema 降级**：仅对 `minimal` / `condition` 只读节点在 `429/502/503/504/超时` 等瞬态错误时执行 1 次可中断退避重试（`600ms`），或在非 `max-tokens`/`refusal` 的 Schema 报错时降级无 Schema 重试一次；**永不自动重跑可写 `standard` 节点**；
@@ -120,10 +120,11 @@ sequenceDiagram
 ## 5. 实时状态胶囊与点击直达子会话
 
 1. **节点反查标记**：`spawnOnce` 启动子代理时，固定把 `spec.label` 设为 `<节点名>#<nodeId>`。
-2. **状态与遥测实时追踪**：客户端在对话运行期间每 700ms（以及挂载与每轮结束时）读取 `sessions.list` 投影中的 `subagentCatalog` 与 `subagentTiming`，用末尾正则 `/#([^\s#]+)$/` 精准反查子代理状态（`running` 具最高优先级，避免多轮重试被历史记录覆盖）与 `childId`；同时轮询 Host 写入的 `<workspace>/.dsh/canvas/<sid>.run.json` 获取条件判决（`decisions`）、剪枝集（`pruned`）、阻断边（`blockedEdges`）、回环实时轮次（`loopCounts` / `nodeAttempts`）、待拍板状态（`waitingLead`）以及零 Token 复盘快照（`summary`：各节点耗时、回退/续接标记与回环历史，绝不注入模型上下文）。
+2. **状态与遥测实时追踪**：客户端在对话运行期间每 700ms（以及挂载与每轮结束时）读取 `sessions.list` 投影中的 `subagentCatalog` 与 `subagentTiming`，用末尾正则 `/#([^\s#]+)$/` 精准反查子代理状态（`running` 具最高优先级，避免多轮重试被历史记录覆盖）与 `childId`；同时轮询 Host 写入的 `<workspace>/.dsh/canvas/<sid>.run.json` 获取条件判决（`decisions`）、剪枝集（`pruned`）、阻断边（`blockedEdges`）、回环实时轮次（`loopCounts` / `nodeAttempts`）、待拍板状态（`waitingLead`）以及零 Token 复盘快照（`summary`：各节点耗时、回退/续接标记、终审交付等待与回环历史，绝不注入模型上下文）。
 3. **Lead「待拍板」权威状态、禁用态隔离、统一终止与执行复盘**：优先以 `.run.json` 报告的权威状态为准（`need-lead` 高亮 **`⏸ 待拍板`**，`halted` / `done` / `idle` 绝不误回弹锁死），仅在缺失 `.run.json` 时回退到前向边启发式推导；画布未启用（`!enabled`）时主对话的普通任务绝不会点亮 `⏹ 终止` 或入口 Lead 运行态；左上角 **`⏹ 终止`** 按钮常态可见（空闲灰标、启用且运行或待拍板时亮红）；左下角 **复盘** 胶囊同样常驻可见（运行前呈灰色，运行后亮起并同步 `⋯ → 📊 执行复盘` 展示本地统计与一键导出 Markdown）。
-4. **一键直达真实子对话**：点击任意子代理节点左下角状态胶囊（如 `进行中 ↗` / `已完成 ↗`），客户端调用 `sidebarRight.openResource('dsh-resource://subagentchat/session/<childId>?parent=<sessionId>&mode=<mode>', { kind: 'subagentchat', preferNewPane: true })`，直接在新侧边窗格打开该子代理的真实对话记录。
-5. **分组注释框与独立便签**：注释元数据通过 `/canvas-sync` 与 `.dsh/canvas/<sid>.json` 在端到端间同步（AI 侧仅读写语义字段 `id` / `title` / `body` / `color` / `fontSize` / `nodeIds`，绝不参与 DAG 执行或消耗子代理 Token）。
+4. **终审 Lead 交付语义**：流程停在终审 Lead 时，`.run.json` 写入 `delivery`（`pending` → `delivered` / `aborted` / `failed` / `incomplete` / `empty` / `unknown`）。Host 在该根 Agent 进入 `idle` 后读取根回合 `turn/end.reason` 判定（`delivered` 还要求最终 assistant 文本非空），因此 Lead 会先显示 **交付中**，真正写完才变绿。交付期间入口显示 **等待本轮回复** 且不提供任何 `⏹`；终态运行不再暴露节点级/全局停止，残留的 `running` 节点会按已发布的 summary 状态收口。交付完成后用 `turn/end.time` 扩展 summary 总时长与终审 Lead 耗时，冷恢复不会把停机时间计入。
+5. **一键直达真实子对话**：点击任意子代理节点左下角状态胶囊（如 `进行中 ↗` / `已完成 ↗`），客户端调用 `sidebarRight.openResource('dsh-resource://subagentchat/session/<childId>?parent=<sessionId>&mode=<mode>', { kind: 'subagentchat', preferNewPane: true })`，直接在新侧边窗格打开该子代理的真实对话记录。
+6. **分组注释框与独立便签**：注释元数据通过 `/canvas-sync` 与 `.dsh/canvas/<sid>.json` 在端到端间同步（AI 侧仅读写语义字段 `id` / `title` / `body` / `color` / `fontSize` / `nodeIds`，绝不参与 DAG 执行或消耗子代理 Token）。新建注释默认蓝色；框选或点击标题可选中（蓝色描边），`Delete` 删除选中注释。
 
 ---
 

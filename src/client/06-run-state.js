@@ -45,7 +45,7 @@
     }
 
     /** Compute the Entry Lead "▶ Run" button state, label, disabled flag, and tooltip. */
-    function entryRunButtonState({ enabled, task, sessionRunning, waitingLead, triggering, lang }) {
+    function entryRunButtonState({ enabled, task, sessionRunning, waitingLead, triggering, deliveryPending, lang }) {
       const en = lang === 'en';
       if (!enabled) {
         return {
@@ -55,6 +55,16 @@
           title: en
             ? 'Turn on ● ON in the top-left corner to enable this canvas first'
             : '请先点亮左上角 ● ON 启用画布',
+        };
+      }
+      if (deliveryPending) {
+        return {
+          state: 'delivering',
+          disabled: true,
+          label: en ? 'Awaiting reply…' : '等待本轮回复…',
+          title: en
+            ? 'The workflow finished; the main chat is still writing the Lead’s final reply. It becomes Done when that reply completes.'
+            : '流程已执行完，主对话正在输出 Lead 的最终回复；回复结束后才会标记为已完成。',
         };
       }
       if (sessionRunning || triggering) {
@@ -139,7 +149,8 @@
     function deriveLeadStatuses({ enabled, nodes, edges, statusById, sessionRunning, runState, reachableIds }) {
       const leadReadyIds = new Set();
       const leadDoneIds = new Set();
-      if (!enabled) return { leadReadyIds, leadDoneIds };
+      const leadDeliveryStates = new Map();
+      if (!enabled) return { leadReadyIds, leadDoneIds, leadDeliveryStates };
 
       const nodeList = Array.isArray(nodes) ? nodes : [];
       const edgeList = forwardEdgesUI(edges);
@@ -159,11 +170,41 @@
         leadReadyIds.add(runState.waitingLead.id);
       }
 
+      // Terminal-Lead delivery is authoritative over `done`: the engine finished, but the
+      // Lead's answer is written by the root conversation afterwards.
+      const delivery = runState && runState.delivery && typeof runState.delivery === 'object'
+        ? runState.delivery
+        : null;
+      if (delivery && delivery.leadId !== undefined && delivery.leadId !== null) {
+        const lid = String(delivery.leadId);
+        const ds = typeof delivery.state === 'string' ? delivery.state : '';
+        leadReadyIds.delete(lid);
+        if (ds === 'delivered') {
+          leadDoneIds.add(lid);
+          leadDeliveryStates.set(lid, 'delivered');
+        } else if (ds === 'pending') {
+          leadDoneIds.delete(lid);
+          leadDeliveryStates.set(lid, 'delivering');
+        } else if (ds === 'aborted') {
+          leadDoneIds.delete(lid);
+          leadDeliveryStates.set(lid, 'aborted');
+        } else if (ds === 'failed' || ds === 'incomplete') {
+          leadDoneIds.delete(lid);
+          leadDeliveryStates.set(lid, 'failed');
+        } else if (ds === 'empty') {
+          leadDoneIds.delete(lid);
+          leadDeliveryStates.set(lid, 'empty');
+        } else {
+          leadDoneIds.delete(lid);
+          leadDeliveryStates.set(lid, 'unknown');
+        }
+      }
+
       // If the backend reported a terminal or explicit paused runState, treat it as authoritative
       // instead of guessing ready Leads from historical child statuses.
       const authoritativeStatus = runState && typeof runState.status === 'string' ? runState.status : '';
       if (authoritativeStatus === 'halted' || authoritativeStatus === 'done' || authoritativeStatus === 'idle' || authoritativeStatus === 'need-lead') {
-        return { leadReadyIds, leadDoneIds };
+        return { leadReadyIds, leadDoneIds, leadDeliveryStates };
       }
 
       const hasCondNode = nodeList.some((x) => x && x.kind === 'condition');
@@ -191,7 +232,7 @@
           else leadDoneIds.add(n.id);
         }
       }
-      return { leadReadyIds, leadDoneIds };
+      return { leadReadyIds, leadDoneIds, leadDeliveryStates };
     }
 
     /**
@@ -283,4 +324,3 @@
         nodeTip: statusLine,
       };
     }
-

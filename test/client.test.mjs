@@ -1145,6 +1145,44 @@ test('formatDurationMs, buildRunSummaryView & formatRunSummaryMarkdown cover v1.
   assert.equal(liveView.nodes[2].childId, '', 'pruned node must not inherit stale childId from an earlier run');
   assert.equal(liveView.totalLoops, 1);
 
+  // Terminal Lead delivery: while the root answer is still being written the summary stays live,
+  // and once it settles the total includes the delivery wait.
+  const deliveryNodes = [{ id: 'final', label: '终审', kind: 'lead', status: 'done', startedAt: 1500, endedAt: 4000, durationMs: 2500, runs: 1 }];
+  const pendingDeliveryView = client.buildRunSummaryView({
+    runState: {
+      status: 'done',
+      summary: { status: 'done', startedAt: 1000, endedAt: 4000, nodes: deliveryNodes },
+      delivery: { state: 'pending', leadId: 'final', startedAt: 4000 },
+    },
+    nodes: canvasNodes,
+    now: 7000,
+  });
+  assert.equal(pendingDeliveryView.isLive, true, 'pending delivery keeps elapsed live');
+  assert.equal(pendingDeliveryView.elapsedMs, 6000);
+
+  const deliveredView = client.buildRunSummaryView({
+    runState: {
+      status: 'done',
+      summary: { status: 'done', startedAt: 1000, endedAt: 4000, nodes: deliveryNodes },
+      delivery: { state: 'delivered', leadId: 'final', startedAt: 4000, endedAt: 9000 },
+    },
+    nodes: canvasNodes,
+    now: 12000,
+  });
+  assert.equal(deliveredView.isLive, false);
+  assert.equal(deliveredView.elapsedMs, 8000, 'total uses the later delivery end');
+
+  const unknownView = client.buildRunSummaryView({
+    runState: {
+      status: 'done',
+      summary: { status: 'done', startedAt: 1000, endedAt: 4000, nodes: deliveryNodes },
+      delivery: { state: 'unknown', leadId: 'final', startedAt: 4000, endedAt: 9000 },
+    },
+    nodes: canvasNodes,
+    now: 12000,
+  });
+  assert.equal(unknownView.elapsedMs, 3000, 'unknown delivery has no trustworthy end, so keep engine time');
+
   const mdZh = client.formatRunSummaryMarkdown(liveView, 'zh');
   assert.ok(mdZh.includes('### 执行复盘摘要'));
   assert.ok(mdZh.includes('| 核心实现 | 子代理 | 运行中 | 5.5s | 2 |'));
@@ -1338,7 +1376,7 @@ test('comment box helpers: normalizeCommentsUI, geometric membership, layout ref
     h: 96,
     title: '第一阶段',
     body: '并行调研',
-    color: 'gray',
+    color: 'blue',
     fontSize: 'md',
     zoomScale: false,
   });
@@ -1959,4 +1997,412 @@ test('stale stoppedByUserIds from Run #1 never masks Run #2 running node, stoppe
   const cardA = all(tree).find((el) => el.props && el.props['data-node'] === 'a');
   assert.ok(textOf(cardA).includes(c.I18N.en.stRunning), 'Run #2 running node is not masked by stale Run #1 stopped status');
   assert.ok(all(cardA).find((el) => el.props && el.props['data-stop-node'] === 'a'), 'Run #2 running node exposes stop button');
+});
+
+test('deriveLeadStatuses maps terminal-Lead delivery states', () => {
+  const c = loadClientTestExports(new Map());
+  const nodes = [
+    { id: 'lead', kind: 'lead' },
+    { id: 'a', kind: 'agent' },
+    { id: 'lead2', kind: 'lead' },
+  ];
+  const edges = [
+    { from: 'lead', to: 'a', type: 'prompt' },
+    { from: 'a', to: 'lead2', type: 'prompt' },
+  ];
+  const base = {
+    enabled: true,
+    nodes,
+    edges,
+    statusById: { a: 'done' },
+    sessionRunning: true,
+    reachableIds: new Set(['lead2', 'a']),
+  };
+  const run = (delivery) => c.deriveLeadStatuses({
+    ...base,
+    runState: { status: 'done', done: ['lead2'], delivery },
+  });
+
+  const pending = run({ state: 'pending', leadId: 'lead2' });
+  assert.equal(pending.leadDoneIds.has('lead2'), false);
+  assert.equal(pending.leadDeliveryStates.get('lead2'), 'delivering');
+
+  const delivered = run({ state: 'delivered', leadId: 'lead2' });
+  assert.equal(delivered.leadDoneIds.has('lead2'), true);
+  assert.equal(delivered.leadDeliveryStates.get('lead2'), 'delivered');
+
+  assert.equal(run({ state: 'aborted', leadId: 'lead2' }).leadDeliveryStates.get('lead2'), 'aborted');
+  assert.equal(run({ state: 'failed', leadId: 'lead2' }).leadDeliveryStates.get('lead2'), 'failed');
+  assert.equal(run({ state: 'incomplete', leadId: 'lead2' }).leadDeliveryStates.get('lead2'), 'failed');
+  assert.equal(run({ state: 'empty', leadId: 'lead2' }).leadDeliveryStates.get('lead2'), 'empty');
+  assert.equal(run({ state: 'unknown', leadId: 'lead2' }).leadDeliveryStates.get('lead2'), 'unknown');
+  assert.equal(run(null).leadDoneIds.has('lead2'), true);
+});
+
+test('entryRunButtonState waits for the reply while a terminal-Lead delivery is pending', () => {
+  const c = loadClientTestExports(new Map());
+  const zh = c.entryRunButtonState({
+    enabled: true, task: 'x', sessionRunning: true, waitingLead: null, triggering: false, deliveryPending: true, lang: 'zh',
+  });
+  assert.equal(zh.state, 'delivering');
+  assert.equal(zh.disabled, true);
+  assert.ok(zh.label.includes('等待本轮回复'));
+  const en = c.entryRunButtonState({
+    enabled: true, task: 'x', sessionRunning: true, waitingLead: null, triggering: false, deliveryPending: true, lang: 'en',
+  });
+  assert.equal(en.state, 'delivering');
+  assert.ok(en.label.includes('Awaiting reply'));
+});
+
+test('terminal-Lead delivery renders 交付中 without any stop control, then settles by outcome', () => {
+  const all = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((n) => all(n, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((ch) => all(ch, out));
+    return out;
+  };
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return Array.isArray(node.children) ? node.children.map(textOf).join('') : '';
+  };
+  const render = (delivery) => {
+    const sid = 's-delivery-' + (delivery ? delivery.state : 'legacy');
+    const nodes = [
+      { id: 'lead', kind: 'lead', label: 'Lead', task: 'run' },
+      { id: 'a', kind: 'agent', label: 'A', role: 'r1' },
+      { id: 'lead2', kind: 'lead', label: '终审', role: '终审' },
+    ];
+    const edges = [
+      { id: 'e1', from: 'lead', to: 'a', type: 'prompt' },
+      { id: 'e2', from: 'a', to: 'lead2', type: 'prompt' },
+    ];
+    const store = new Map();
+    const c = loadClientTestExports(store, {
+      statusById: { a: 'done' },
+      runState: {
+        status: 'done',
+        done: ['a', 'lead2'],
+        summary: { status: 'done', nodes: [{ id: 'a', status: 'done' }, { id: 'lead2', status: 'done' }] },
+        ...(delivery ? { delivery: { ...delivery, leadId: 'lead2' } } : {}),
+      },
+    });
+    store.set(c.storageKey('lang'), 'zh');
+    store.set(c.storageKey(sid), JSON.stringify({ enabled: true, direction: 'lr', nodes, edges }));
+    return { c, tree: c.WorkflowCanvas({ sessionId: sid }) };
+  };
+
+  const pending = render({ state: 'pending' });
+  const leadCard = all(pending.tree).find((el) => el.props && el.props['data-node'] === 'lead2');
+  assert.ok(textOf(leadCard).includes(pending.c.I18N.zh.stDelivering), 'Lead shows 交付中 while delivery is pending');
+  assert.equal(all(pending.tree).find((el) => el.props && el.props['data-stop-node']), undefined, 'no stop control while delivering');
+  const entryCard = all(pending.tree).find((el) => el.props && el.props['data-node'] === 'lead');
+  assert.ok(textOf(entryCard).includes('等待本轮回复'), 'entry waits for the reply');
+
+  const aborted = render({ state: 'aborted' });
+  const abortedLead = all(aborted.tree).find((el) => el.props && el.props['data-node'] === 'lead2');
+  assert.ok(textOf(abortedLead).includes(aborted.c.I18N.zh.stDeliveryAborted));
+  assert.equal(all(aborted.tree).find((el) => el.props && el.props['data-stop-node']), undefined);
+});
+
+test('a terminal run settles stale running node status and hides its stop control', () => {
+  const all = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((n) => all(n, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((ch) => all(ch, out));
+    return out;
+  };
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return Array.isArray(node.children) ? node.children.map(textOf).join('') : '';
+  };
+  const sid = 's-terminal-settle';
+  const nodes = [
+    { id: 'lead', kind: 'lead', label: 'Lead', task: 'run' },
+    { id: 'a', kind: 'agent', label: 'A', role: 'r1' },
+  ];
+  const edges = [{ id: 'e1', from: 'lead', to: 'a', type: 'prompt' }];
+  const store = new Map();
+  const c = loadClientTestExports(store, {
+    statusById: { a: 'running' },
+    runsById: { a: { childId: 'kid-a' } },
+    runState: {
+      status: 'done',
+      done: ['a'],
+      summary: { status: 'done', nodes: [{ id: 'a', status: 'done', childId: 'kid-a' }] },
+    },
+  });
+  store.set(c.storageKey('lang'), 'zh');
+  store.set(c.storageKey(sid), JSON.stringify({ enabled: true, direction: 'lr', nodes, edges }));
+  const tree = c.WorkflowCanvas({ sessionId: sid });
+  const cardA = all(tree).find((el) => el.props && el.props['data-node'] === 'a');
+  assert.ok(textOf(cardA).includes(c.I18N.zh.stDone), 'stale running status settles to done');
+  assert.equal(all(tree).find((el) => el.props && el.props['data-stop-node']), undefined, 'no stop on a terminal run');
+});
+
+test('an unset node model renders the default (same as main chat) label', () => {
+  const all = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((n) => all(n, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((ch) => all(ch, out));
+    return out;
+  };
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return Array.isArray(node.children) ? node.children.map(textOf).join('') : '';
+  };
+  const sid = 's-model-default';
+  const nodes = [
+    { id: 'lead', kind: 'lead', label: 'Lead', task: 't' },
+    { id: 'a', kind: 'agent', label: '继承默认', role: 'r1' },
+    { id: 'b', kind: 'agent', label: '显式模型', role: 'r2', provider: 'p', model: 'm' },
+  ];
+  const edges = [
+    { id: 'e1', from: 'lead', to: 'a', type: 'prompt' },
+    { id: 'e2', from: 'lead', to: 'b', type: 'prompt' },
+  ];
+  const store = new Map();
+  const c = loadClientTestExports(store, {
+    models: [{ provider: 'p', providerName: 'P', model: 'm', modelName: 'M', efforts: [] }],
+    modelsLoading: false,
+  });
+  store.set(c.storageKey('lang'), 'zh');
+  store.set(c.storageKey(sid), JSON.stringify({ enabled: true, direction: 'lr', nodes, edges }));
+  const tree = c.WorkflowCanvas({ sessionId: sid });
+  const cardA = all(tree).find((el) => el.props && el.props['data-node'] === 'a');
+  const cardB = all(tree).find((el) => el.props && el.props['data-node'] === 'b');
+  assert.ok(textOf(cardA).includes(c.I18N.zh.modelDefaultShort), 'unset model shows the short default label');
+  assert.ok(textOf(cardB).includes('M'), 'explicit model keeps its own label');
+});
+
+test('default-model nodes take reasoning levels from the main chat model', () => {
+  const all = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((n) => all(n, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((ch) => all(ch, out));
+    return out;
+  };
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return Array.isArray(node.children) ? node.children.map(textOf).join('') : '';
+  };
+  const sid = 's-reasoning-default';
+  const nodes = [
+    { id: 'lead', kind: 'lead', label: 'Lead', task: 't' },
+    { id: 'a', kind: 'agent', label: 'A', role: 'r1' },
+  ];
+  const edges = [{ id: 'e1', from: 'lead', to: 'a', type: 'prompt' }];
+  const store = new Map();
+  const c = loadClientTestExports(store, {
+    models: [{
+      provider: 'p',
+      providerName: 'P',
+      model: 'm',
+      modelName: 'M',
+      efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
+    }],
+    modelsLoading: false,
+    mainSelection: { provider: 'p', model: 'm' },
+    openModelFor: 'r:a',
+  });
+  store.set(c.storageKey('lang'), 'zh');
+  store.set(c.storageKey(sid), JSON.stringify({ enabled: true, direction: 'lr', nodes, edges }));
+  const tree = c.WorkflowCanvas({ sessionId: sid });
+  const cardA = all(tree).find((el) => el.props && el.props['data-node'] === 'a');
+  const text = textOf(cardA);
+  assert.ok(text.includes('High'), 'main model effort is offered');
+  assert.ok(text.includes('Low'), 'main model effort is offered');
+  assert.equal(text.includes('Medium'), false, 'generic fallback levels are not used');
+  assert.ok(text.includes(c.I18N.zh.modelDefaultShort), 'model stays on the short default label');
+  assert.ok(text.includes(c.I18N.zh.defaultEffort), 'reasoning stays on the short default label');
+});
+
+test('DeepSeek default-model nodes hide the off reasoning level like the main chat', () => {
+  const all = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((n) => all(n, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((ch) => all(ch, out));
+    return out;
+  };
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return Array.isArray(node.children) ? node.children.map(textOf).join('') : '';
+  };
+  const render = (defaultEffort) => {
+    const sid = 's-reasoning-off-' + defaultEffort;
+    const nodes = [
+      { id: 'lead', kind: 'lead', label: 'Lead', task: 't' },
+      { id: 'a', kind: 'agent', label: 'A', role: 'r1' },
+    ];
+    const edges = [{ id: 'e1', from: 'lead', to: 'a', type: 'prompt' }];
+    const store = new Map();
+    const c = loadClientTestExports(store, {
+      models: [{
+        provider: 'deepseek-account',
+        providerName: 'DeepSeek',
+        model: 'deepseek-flash',
+        modelName: 'DeepSeek-V4.1-Flash',
+        defaultEffort,
+        efforts: [{ id: 'off', name: 'Off' }, { id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
+      }],
+      modelsLoading: false,
+      mainSelection: { provider: 'deepseek-account', model: 'deepseek-flash' },
+      openModelFor: 'r:a',
+    });
+    store.set(c.storageKey('lang'), 'zh');
+    store.set(c.storageKey(sid), JSON.stringify({ enabled: true, direction: 'lr', nodes, edges }));
+    return { c, tree: c.WorkflowCanvas({ sessionId: sid }) };
+  };
+
+  const hidden = render('high');
+  const hiddenText = textOf(all(hidden.tree).find((el) => el.props && el.props['data-node'] === 'a'));
+  assert.equal(hiddenText.includes('Off'), false, 'off is hidden when it is not the default effort');
+  assert.ok(hiddenText.includes('Low'), 'other efforts stay available');
+
+  const exposed = render('off');
+  const exposedText = textOf(all(exposed.tree).find((el) => el.props && el.props['data-node'] === 'a'));
+  assert.ok(exposedText.includes('Off'), 'off stays visible when the model default is off');
+});
+
+test('explicit models show their declared default reasoning effort instead of a generic default', () => {
+  const all = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((n) => all(n, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((ch) => all(ch, out));
+    return out;
+  };
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return Array.isArray(node.children) ? node.children.map(textOf).join('') : '';
+  };
+  const render = (model, efforts, defaultEffort) => {
+    const sid = 's-reasoning-explicit-' + model;
+    const nodes = [
+      { id: 'lead', kind: 'lead', label: 'Lead', task: 't' },
+      { id: 'a', kind: 'agent', label: 'A', role: 'r1', provider: 'p', model },
+    ];
+    const edges = [{ id: 'e1', from: 'lead', to: 'a', type: 'prompt' }];
+    const store = new Map();
+    const c = loadClientTestExports(store, {
+      models: [{
+        provider: 'p', providerName: 'P', model, modelName: model,
+        ...(defaultEffort ? { defaultEffort } : {}),
+        efforts,
+      }],
+      modelsLoading: false,
+      openModelFor: 'r:a',
+    });
+    store.set(c.storageKey('lang'), 'zh');
+    store.set(c.storageKey(sid), JSON.stringify({ enabled: true, direction: 'lr', nodes, edges }));
+    return { c, tree: c.WorkflowCanvas({ sessionId: sid }) };
+  };
+
+  const deepseek = render('m', [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], 'high');
+  const dsText = textOf(all(deepseek.tree).find((el) => el.props && el.props['data-node'] === 'a'));
+  assert.ok(dsText.includes('High'), 'declared default effort is shown');
+  assert.equal(dsText.includes(deepseek.c.I18N.zh.providerDefault), false, 'no provider default row for a declared default');
+
+  const openai = render('gpt', [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], undefined);
+  const oaText = textOf(all(openai.tree).find((el) => el.props && el.props['data-node'] === 'a'));
+  assert.ok(oaText.includes(openai.c.I18N.zh.providerDefault), 'DSH\'s literal Default remains for models without defaultEffort');
+});
+
+test('node model menu mirrors DSH provider labels, casing and ordering', () => {
+  const c = loadClientTestExports(new Map());
+  const groups = [
+    { id: 'openai', name: 'openai', models: [{ id: 'gpt', name: 'GPT' }] },
+    { id: 'deepseek-official', name: 'DeepSeek API', models: [{ id: 'api', name: 'API' }] },
+    { id: 'deepseek-account', name: 'DeepSeek Account', models: [{ id: 'acct', name: 'Account' }] },
+  ];
+  assert.deepEqual([...c.orderModelGroups(groups)].map((g) => g.id), ['deepseek-account', 'deepseek-official', 'openai']);
+  const t = (key) => c.I18N.zh[key];
+  assert.equal(c.modelProviderName(groups[2], t), 'DeepSeek 账号');
+  assert.equal(c.modelProviderName(groups[1], t), 'DeepSeek API');
+  assert.equal(c.modelProviderName(groups[0], t), 'openai');
+  assert.equal(c.S.menuHead.textTransform, undefined, 'group headers are not forced to uppercase');
+});
+
+test('provider headers re-localize on locale switch without refetching the model catalog', () => {
+  const all = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((n) => all(n, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((ch) => all(ch, out));
+    return out;
+  };
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return Array.isArray(node.children) ? node.children.map(textOf).join('') : '';
+  };
+  const render = (lang) => {
+    const sid = 's-provider-locale-' + lang;
+    const store = new Map();
+    const c = loadClientTestExports(store, {
+      lang,
+      models: [{
+        provider: 'deepseek-account', providerName: 'DeepSeek Account',
+        model: 'm', modelName: 'M', efforts: [],
+      }],
+      modelsLoading: false,
+      openModelFor: 'a',
+    });
+    store.set(c.storageKey(sid), JSON.stringify({
+      enabled: true,
+      direction: 'lr',
+      nodes: [
+        { id: 'lead', kind: 'lead', label: 'Lead', task: 't' },
+        { id: 'a', kind: 'agent', label: 'A', role: 'r1' },
+      ],
+      edges: [{ id: 'e1', from: 'lead', to: 'a', type: 'prompt' }],
+    }));
+    const card = all(c.WorkflowCanvas({ sessionId: sid }))
+      .find((el) => el.props && el.props['data-node'] === 'a');
+    return { c, text: textOf(card) };
+  };
+  const en = render('en');
+  assert.ok(en.text.includes('DeepSeek Account'));
+  assert.equal(en.text.includes('DeepSeek 账号'), false);
+  const zh = render('zh');
+  assert.ok(zh.text.includes('DeepSeek 账号'));
+  assert.equal(zh.text.includes('DeepSeek Account'), false);
+});
+
+test('a selected comment box renders the same selection highlight style as nodes', () => {
+  const sid = 's-comment-selected';
+  const nodes = [{ id: 'lead', kind: 'lead', label: 'Lead', task: 't' }];
+  const comments = [{ id: 'cm1', x: 20, y: 20, w: 220, h: 140, title: '注释', body: '', color: 'blue', fontSize: 'md' }];
+  const store = new Map();
+  const c = loadClientTestExports(store, { selectedCommentIds: ['cm1'] });
+  store.set(c.storageKey('lang'), 'zh');
+  store.set(c.storageKey(sid), JSON.stringify({ enabled: true, direction: 'lr', nodes, edges: [], comments }));
+  const tree = c.WorkflowCanvas({ sessionId: sid });
+  const all = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((n) => all(n, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) node.children.forEach((ch) => all(ch, out));
+    return out;
+  };
+  const box = all(tree).find((el) => el.props && el.props['data-comment-id'] === 'cm1');
+  assert.ok(box, 'comment box is rendered');
+  assert.equal(box.props.style.boxShadow, c.S.commentSel.boxShadow);
 });

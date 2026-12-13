@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/dsh-workflow-canvas)](https://www.npmjs.com/package/dsh-workflow-canvas)
 [![CI](https://github.com/Wasabi2575/dsh-workflow-canvas/actions/workflows/test.yml/badge.svg)](https://github.com/Wasabi2575/dsh-workflow-canvas/actions/workflows/test.yml)
-[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.2.2-2f81f7)](https://github.com/Wasabi2575/dsh-workflow-canvas)
+[![DSH](https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-2f81f7)](https://github.com/Wasabi2575/dsh-workflow-canvas)
 [![License: MIT](https://img.shields.io/badge/License-MIT-3fb950.svg)](LICENSE)
 
 English | [中文](README.zh.md) | [Mechanism & Architecture](docs/MECHANISM.md)
@@ -19,7 +19,7 @@ Turn multi-agent orchestration in DSH into a visual node graph: each card is an 
 
 ## Installation
 
-Requires DeepSeek Harness **0.2.2** or newer (`engines.dsh: ">=0.2.2-rc.1 <0.3.0-0"`).
+Requires DeepSeek Harness **0.3.0-rc.1** or newer within the 0.3.x line (`engines.dsh: "^0.3.0-rc.1"`).
 
 - **From the plugin market** — open **Plugins → Discover**, search *"workflow canvas"*, and install ([catalog PR #17180](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17180)).
 - **From npm** — install `dsh-workflow-canvas` from the **Plugins** panel or via `plugin_manager` / `dsh` CLI (`install_bundle`).
@@ -69,7 +69,7 @@ Output socket colour indicates the channel type:
 ### 3. Per-node settings
 
 Every subagent node can be configured independently:
-- **Model & Reasoning**: Assign different models and effort levels per step. The model dropdown **syncs live with DSH Settings**, automatically resets incompatible reasoning effort when switching models, and retries once with default effort if a provider rejects `UNSUPPORTED_REASONING_EFFORT`.
+- **Model & Reasoning**: Assign different models and effort levels per step. The model dropdown **syncs live with DSH Settings**, automatically resets incompatible reasoning effort when switching models, and retries once with default effort if a provider rejects `UNSUPPORTED_REASONING_EFFORT`. Unset model/reasoning shows **Default** (follows the main chat); explicit models show DSH's real effort name (DeepSeek's declared default such as `High`, or `Default` when OpenAI declares none).
 - **Scope**: `standard` (all tools) or `minimal` (read-only thinking). *Bounded by the main chat's permission mode.*
 - **Fallback**: Retries once on another model when the primary model fails.
 - **Memory**: Reuses a past child session across runs and restarts, with a dropdown to pick **Latest** or a specific run.
@@ -90,7 +90,7 @@ Drop a **Condition** node anywhere in the graph to route downstream automaticall
   - **Clear visuals, live progress & free limit control**: Loop members get a color-coded outer dashed outline & `↺` badge (never clashing with running/done/failed borders), connected by an outer bypass rail; idle midpoint pills show **`↺ ×3`** (click to adjust max retries `1–10` or remove the loop), switching immediately during Round 1 to live **`↺ 0/N`** progress (hover for dual-metric `Round R/T (k/N retries)`), highlighting red **`↺ Exhausted N/N`** on circuit-break, and staying consistent across pills, node badges, Run Summary, and `canvas_workflow`'s `loops` payload (preserving final counts after stop or completion).
   - **Feedback & circuit-break**: Retries reset only strict loop members (bypass nodes are never re-run), inject the condition's rejection reason while reusing healthy warm sessions, and circuit-break at max retries by handing all round summaries to the nearest downstream Lead.
 - **Per-node & global `+ Refs` list**: Click **`+ Refs`** in the top-right title bar of any node (Entry Lead global refs, downstream Leads, Subagents, or Condition nodes) to attach up to 16 reference file paths, URLs, or constraints — deduplicated and injected into prompts automatically at run time.
-- **Comment frames & standalone notes (`C` / right-click)**: Select nodes and press `C` (or right-click **`💬 Group with comment`**) to wrap them in a real-time geometric comment frame, or press `C` on blank canvas for a standalone note; drag the header to move contained nodes together (hold `Alt` for box only), resize from 3 edges or any of the 4 corners, click title/note to edit inline, customize 6 theme-safe colors / S-M-L font size / zoomed-out title readability, and let the agent inspect/create/patch comments semantically via `nodeIds` (zero subagent execution tokens).
+- **Comment frames & standalone notes (`C` / right-click)**: Select nodes and press `C` (or right-click **`💬 Group with comment`**) to wrap them in a real-time geometric comment frame, or press `C` on blank canvas for a standalone note; new comments default to blue, with 6 theme-safe colors and S-M-L font size. Drag the header to move contained nodes together (hold `Alt` for box only), resize from 3 edges or any of the 4 corners, click title/note to edit inline; marquee-drag or click the header to select a comment with a blue outline, and press `Delete` to remove selected comments. The agent can inspect/create/patch comments semantically via `nodeIds` (zero subagent execution tokens).
 
 ![Comment frame wrapping workflow nodes](docs/images/comment-box-en.png)
 
@@ -107,7 +107,7 @@ Press **`● ON`** at the top-left of the canvas, then either click **`▶ Run`*
 - If the entry Lead's task is blank, `▶ Run` stays disabled with a hint and you can still send your chat message directly as `task`.
 - At an intermediate **Lead** node, the canvas shows **`⏸ Ready`** (and Entry Lead shows `⏸ Awaiting Lead`) while handing control to chat; **while paused, you can edit, add, or rewire downstream nodes/prompts/models** (manually or via `canvas_patch`) — completed upstream outputs stay cached and your updated downstream applies immediately once you reply to resume.
 - **Unified `⏹ Stop` & surgical per-node `⏹` stop**: Always visible beside `● ON` (stays muted while idle or disabled so unrelated main-chat turns never light up Stop or the Entry Lead card; lights up red alongside a compact `⏹` on the Entry Lead card whenever an enabled run is active or paused at **`⏸ Awaiting Lead`**) — clicking it immediately cancels the root turn, interrupts all live subagents, clears any Lead pause, and preserves completed-node cache (you can also ask in chat to cancel via `canvas_workflow({ cancel: true })`). When only one node stalls in a parallel graph, click the compact red **`⏹`** beside that node's **`● Running ↗`** badge (or right-click **`⏹ Stop this node`**) to interrupt only that node and mark it neutral gray **`Stopped`** (not red `Failed`): its non-Lead downstream skips cleanly while **parallel sibling branches keep running and save their cache** for `retryFailed`.
-- **Zero-token Run Summary**: A compact bottom-left summary pill stays visible (muted gray before the first run, lighting up live once a run starts; also under `⋯ → 📊 Run summary`) and displays live elapsed time, per-node duration bars, fallback/session-continuation tags, condition verdicts, and round-by-round loop retry history, with one-click node focus, child-chat jump (`↗`), and **Copy Markdown** export — computed purely from local `.run.json` telemetry with zero extra LLM calls or prompt tokens.
+- **Zero-token Run Summary**: A compact bottom-left summary pill stays visible (muted gray before the first run, lighting up live once a run starts; also under `⋯ → 📊 Run summary`) and displays live elapsed time (including the terminal-Lead delivery wait), per-node duration bars, fallback/session-continuation tags, condition verdicts, and round-by-round loop retry history, with one-click node focus, child-chat jump (`↗`), and **Copy Markdown** export — computed purely from local `.run.json` telemetry with zero extra LLM calls or prompt tokens.
 - Re-running in the same chat supports `reset: true`; if any node has saved **Memory**, the agent confirms whether to keep memory or clear it (`clearMemory: true`).
 
 ![Auto-run enabled canvas, pause at Lead decision, and finish](docs/images/lead-pause-resume.gif)

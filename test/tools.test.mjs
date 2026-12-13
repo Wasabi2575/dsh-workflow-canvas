@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync, utimesSync, exis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, orderNodes, upstreamOf, downstreamLabels, parsePayload, clipUpstreamOutput, briefFor, normalizeMaxIterations, extractJsonObjects, parseStrictJsonObject, parseStrictConditionJson, parseConditionDecision, clipSafeSlice, withoutEntry, analyzeCanvasWarnings, normalizeCanvas, applyPatch, reconcilePausedLeadState, inspectPlan, syncPresetsCatalog, handleCanvasPreset, sessionIdFromContext, buildActiveCanvasContext, isPermissionFailure, isTransientFailure, safeSessionFileBase, writeFileAtomic, pruneMapLRU, touchMapLRU, cleanupStaleCanvasFiles, buildRunSummarySnapshot, abortSessionRun, loopMemberIds, validateLoopEdges, executePlan } from '../index.js';
+import { publishRunState } from '../lib/store.js';
 
 test('systemPrompt.context injects active canvas per session and stays silent for disabled/other sessions', async () => {
   let syncHandler = null;
@@ -59,6 +60,8 @@ test('systemPrompt.context injects active canvas per session and stays silent fo
   assert.equal(contextProvider.text({ agent: { id: 'other-session' } }), '');
   assert.equal(contextProvider.text({}), '');
   assert.equal(sessionIdFromContext({ agent: { id: sid } }), sid);
+  assert.equal(sessionIdFromContext({ session: { id: sid } }), sid);
+  assert.equal(sessionIdFromContext({ agent: {}, session: {} }), '');
 
   // When paused at intermediate Lead -> paused reminder names the Lead node
   const scope = {
@@ -1100,6 +1103,75 @@ test('AI comment round-trip (#15 V2): /canvas-sync, canvas_inspect, canvas_gener
     // 8) Removing node 'b' prunes 'b' out of untouched comment's nodeIds in canvas_inspect
     patchTool.execute({ removeNodes: ['b'] }, { agent: { id: sid } });
     assert.deepEqual(inspectPlan(sid).comments.find((c) => c.id === 'cm-gen').nodeIds, ['lead', 'a']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('editing the canvas during terminal-Lead delivery preserves the pending marker', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-canvas-delivery-edit-'));
+  try {
+    const commands = new Map();
+    const tools = new Map();
+    const fakeCtx = {
+      inject(_names, fn) {
+        fn({
+          effect: (cb) => cb(),
+          commands: { register: (c) => { commands.set(c.name, c); return () => {}; } },
+          tools: { register: (t) => { tools.set(t.name, t); return () => {}; } },
+          sessions: { get: () => ({ header: { cwd: dir } }) },
+          subagents: {},
+        });
+      },
+    };
+    apply(fakeCtx);
+    const sid = 's-delivery-edit-' + Date.now();
+    const syncPayload = encodeURIComponent(JSON.stringify({
+      enabled: true,
+      plan: {
+        task: 'delivery edit',
+        nodes: [
+          { id: 'a', kind: 'agent', label: 'A', role: 'r' },
+          { id: 'l', kind: 'lead', label: 'L', role: '交付' },
+        ],
+        edges: [
+          { from: 'lead', to: 'a', type: 'prompt' },
+          { from: 'a', to: 'l', type: 'prompt' },
+        ],
+      },
+    }));
+    assert.equal(commands.get('canvas-sync').handler({ agent: { id: sid }, rawInput: syncPayload }).kind, 'success');
+
+    const scope = { sessions: { get: () => ({ header: { cwd: dir } }) } };
+    publishRunState(scope, sid, {
+      status: 'done',
+      done: ['a', 'l'],
+      summary: { status: 'done', nodes: [{ id: 'a', status: 'done' }, { id: 'l', status: 'done' }] },
+      delivery: { state: 'pending', leadId: 'l', startedAt: 1, turn: 1, cwd: dir },
+    });
+
+    const res = tools.get('canvas_patch').execute({ task: 'edited while delivering' }, { agent: { id: sid } });
+    assert.equal(res.error, undefined);
+    const run = JSON.parse(readFileSync(join(dir, '.dsh', 'canvas', safeSessionFileBase(sid) + '.run.json'), 'utf8'));
+    assert.equal(run.status, 'done', 'run status is not reset to idle');
+    assert.equal(run.delivery.state, 'pending', 'pending delivery survives the edit');
+    assert.equal(run.summary.nodes.length, 2, 'published summary is retained');
+
+    const genRes = tools.get('canvas_generate').execute({
+      task: 'regenerated while delivering',
+      nodes: [{ id: 'b', kind: 'agent', label: 'B', role: 'r2' }],
+      edges: [{ from: 'lead', to: 'b', type: 'prompt' }],
+    }, { agent: { id: sid } });
+    assert.equal(genRes.error, undefined);
+    const runAfterGenerate = JSON.parse(readFileSync(join(dir, '.dsh', 'canvas', safeSessionFileBase(sid) + '.run.json'), 'utf8'));
+    assert.equal(runAfterGenerate.status, 'done', 'generate does not reset the delivering run');
+    assert.equal(runAfterGenerate.delivery.state, 'pending');
+
+    const presetRes = handleCanvasPreset(scope, sid, { action: 'apply', name: 'tpl-ab' });
+    assert.equal(presetRes.action, 'apply', 'preset apply succeeds');
+    const runAfterPreset = JSON.parse(readFileSync(join(dir, '.dsh', 'canvas', safeSessionFileBase(sid) + '.run.json'), 'utf8'));
+    assert.equal(runAfterPreset.status, 'done', 'preset apply does not reset the delivering run');
+    assert.equal(runAfterPreset.delivery.state, 'pending');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
